@@ -1,0 +1,26 @@
+name: co_ride
+description: "CO-Ride: carpool status app — post a trip, find companions, travel together."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.9.0
+  flutter: ">=3.35.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  haider_ui:
+    path: ../haider-design-kit/packages/haider_ui
+  flutter_riverpod: ^2.6.1
+  flutter_secure_storage: ^9.2.4
+  share_plus: ^10.1.4
+  http: ^1.6.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true

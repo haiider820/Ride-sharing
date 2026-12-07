@@ -1,0 +1,9 @@
+fastapi==0.165.2
+uvicorn[standard]==0.34.0
+SQLAlchemy==2.0.38
+PyMySQL==1.1.1
+python-jose[cryptography]==3.4.0
+firebase-admin==6.6.0
+httpx==0.28.1
+pydantic==2.10.4
+python-dotenv==1.0.1

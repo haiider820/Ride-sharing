@@ -1,0 +1,206 @@
+import 'dart:convert';
+
+import 'package:co_ride/data/api_client.dart';
+import 'package:co_ride/data/api_mappers.dart';
+import 'package:co_ride/data/api_repository.dart';
+import 'package:co_ride/data/session_store.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+
+/// Mock secure storage: the real flutter_secure_storage talks to a
+/// platform method channel, which does not exist in tests.
+void _mockSecureStorage(Map<String, String> store) {
+  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      .setMockMethodCallHandler(
+    const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
+    (MethodCall call) async {
+      final args = (call.arguments as Map?)?.cast<String, dynamic>() ?? {};
+      switch (call.method) {
+        case 'read':
+          return store[args['key'] as String];
+        case 'write':
+          store[args['key'] as String] = args['value'] as String;
+          return null;
+        case 'delete':
+          store.remove(args['key'] as String);
+          return null;
+        case 'deleteAll':
+          store.clear();
+          return null;
+        default:
+          return null;
+      }
+    },
+  );
+}
+
+const _userJson = {
+  'id': 'u-1',
+  'name': 'Ayesha Khan',
+  'phone': '03011234567',
+  'photo_url': 'https://example.com/a.jpg',
+  'city': 'Lahore',
+  'bio': null,
+  'is_verified': true,
+  'is_phone_verified': true,
+  'is_profile_complete': true,
+  'rating': 4.8,
+  'rating_count': 12,
+  'trip_count': 14,
+  'created_at': '2026-12-01T10:00:00',
+};
+
+Map<String, dynamic> _statusJson({String id = 's-1'}) => {
+      'id': id,
+      'user_id': 'u-1',
+      'origin_text': 'DHA Lahore',
+      'destination_text': 'Rawalpindi',
+      'departure_time': '2030-01-01T15:00:00',
+      'notes': '',
+      'companion_limit': 2,
+      'companions_accepted': 0,
+      'gender_preference': 'any',
+      'has_vehicle': true,
+      'vehicle_details': 'Honda City',
+      'fare_split': true,
+      'accepts_package': true,
+      'package_terms': 'One parcel up to 15 kg.',
+      'post_type': 'rideShare',
+      'tags': [],
+      'status': 'active',
+      'created_at': '2026-12-07T10:00:00',
+      'poster': _userJson,
+    };
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('ApiClient', () {
+    test('GET sends the Bearer token and parses the feed', () async {
+      final store = <String, String>{};
+      _mockSecureStorage(store);
+      final session = SessionStore();
+      await session.saveApiTokens(
+        accessToken: 'access-1',
+        refreshToken: 'refresh-1',
+      );
+      String? seenAuth;
+      final mock = MockClient((request) async {
+        seenAuth = request.headers['Authorization'];
+        if (request.url.path == '/feed') {
+          return http.Response(jsonEncode([_statusJson()]), 200);
+        }
+        return http.Response('not found', 404);
+      });
+      final client = ApiClient(
+        baseUrl: 'http://localhost:8000',
+        session: session,
+        httpClient: mock,
+      );
+      final repo = ApiRideRepository(client);
+      final feed = await repo.feed();
+      expect(seenAuth, 'Bearer access-1');
+      expect(feed.length, 1);
+      expect(feed.first.destinationText, 'Rawalpindi');
+      expect(feed.first.acceptsPackage, isTrue);
+    });
+
+    test('403 maps to a profile-gate ApiException', () async {
+      final store = <String, String>{};
+      _mockSecureStorage(store);
+      final session = SessionStore();
+      await session.saveApiTokens(
+        accessToken: 'access-1',
+        refreshToken: 'refresh-1',
+      );
+      final mock = MockClient((request) async {
+        return http.Response(
+          jsonEncode({'detail': 'Complete your profile first.'}),
+          403,
+        );
+      });
+      final client = ApiClient(
+        baseUrl: 'http://localhost:8000',
+        session: session,
+        httpClient: mock,
+      );
+      final repo = ApiRideRepository(client);
+      try {
+        await repo.feed();
+        fail('expected ApiException');
+      } on ApiException catch (e) {
+        expect(e.isProfileGate, isTrue);
+        expect(e.message, contains('Complete your profile'));
+      }
+    });
+
+    test('401 refreshes the token once and retries', () async {
+      final store = <String, String>{};
+      _mockSecureStorage(store);
+      final session = SessionStore();
+      await session.saveApiTokens(
+        accessToken: 'stale-access',
+        refreshToken: 'refresh-1',
+      );
+      var feedCalls = 0;
+      final mock = MockClient((request) async {
+        if (request.url.path == '/auth/refresh') {
+          return http.Response(
+            jsonEncode({
+              'access_token': 'fresh-access',
+              'refresh_token': 'refresh-2',
+            }),
+            200,
+          );
+        }
+        if (request.url.path == '/feed') {
+          feedCalls++;
+          if (feedCalls == 1) return http.Response('unauthorized', 401);
+          return http.Response(jsonEncode([_statusJson()]), 200);
+        }
+        return http.Response('not found', 404);
+      });
+      final client = ApiClient(
+        baseUrl: 'http://localhost:8000',
+        session: session,
+        httpClient: mock,
+      );
+      final feed = await ApiRideRepository(client).feed();
+      expect(feedCalls, 2);
+      expect(await session.readAccessToken(), 'fresh-access');
+      expect(feed.length, 1);
+    });
+  });
+
+  group('mappers', () {
+    test('statusFromJson reads the poster and flags', () {
+      final (status: status, poster: poster) = statusFromJson(_statusJson());
+      expect(status.postType.name, 'rideShare');
+      expect(status.acceptsPackage, isTrue);
+      expect(poster!.name, 'Ayesha Khan');
+      expect(poster.phone, '03011234567');
+    });
+
+    test('requestFromJson reads package fields', () {
+      final (request: req, requester: _) = requestFromJson({
+        'id': 'r-1',
+        'ride_status_id': 's-1',
+        'requester_id': 'u-2',
+        'message': 'Hi',
+        'status': 'pending',
+        'request_type': 'package',
+        'package_description': 'Books',
+        'package_size': 'm',
+        'package_weight': 8,
+        'dropoff_contact': 'Hina, 03005551234',
+        'created_at': '2026-12-07T10:00:00',
+      });
+      expect(req.requestType.name, 'package');
+      expect(req.packageDescription, 'Books');
+      expect(req.packageWeightKg, 8);
+      expect(req.dropOffContact, 'Hina, 03005551234');
+    });
+  });
+}
