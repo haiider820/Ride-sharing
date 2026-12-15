@@ -24,8 +24,8 @@ extension PostTypeLabel on PostType {
       };
 }
 
-/// Size categories for a package. Weight is capped at 30 kg (see
-/// SECURITY.md — a car boot, not a courier van).
+/// Size categories for a package. Weight is capped at 30 kg (a car boot,
+/// not a courier van).
 enum PackageSize { s, m, l }
 
 extension PackageSizeLabel on PackageSize {

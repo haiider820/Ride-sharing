@@ -104,9 +104,9 @@ carries a description, approximate size/weight and a drop-off contact.
 `acceptsPackage` is true; incoming requests label companion vs package.
 Same request → accept → chat flow; poster has final say in both. The
 package's exact pickup/drop is shared in chat only after acceptance, like
-a person's pickup point. Rules (contents declaration — no cash, valuables
-or illegal items — weight limits, fragile handling, liability) are in
-SECURITY.md.
+a person's pickup point. Package rules (contents declaration - no cash,
+valuables or illegal items - weight limits, fragile handling, liability)
+are enforced by the app and the API.
 
 **Backend.** Plain PHP + MySQL (no framework, no Composer): a JSON API for
 the app and a server-rendered admin web app, in `php/`. See

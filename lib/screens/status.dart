@@ -172,7 +172,7 @@ class _StatusDetailScreenState extends ConsumerState<StatusDetailScreen> {
     });
     try {
       // Package requests need the contents declaration: no cash, no
-      // valuables, no illegal/prohibited items (SECURITY.md).
+      // valuables, no illegal/prohibited items.
       if (_requestType == RequestType.package && !_contentsDeclared) {
         throw StateError('Confirm the package declaration before requesting.');
       }

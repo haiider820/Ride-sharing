@@ -1,54 +1,69 @@
 # CO-Ride
 
-CO-Ride is a carpool and ride-matching app. A traveller posts a trip status
-("Going to Rawalpindi tomorrow at 3 PM"), other travellers heading the same
-way request to join, and once the poster accepts, the two chat, confirm the
-details, and travel together. A trip can carry a companion, a package, or
+CO-Ride is a ride-sharing app for Pakistan. A traveller posts a trip
+("Going to Rawalpindi tomorrow at 3 PM"), people heading the same way
+request a seat, and once the poster accepts, the two chat, agree on the
+pickup, and travel together. A trip can carry companions, a package, or
 both.
 
-The project ships as two parts:
+The repository contains:
 
-- **`lib/`** — the Flutter app (this repository root).
-- **`php/`** — the backend: a plain PHP JSON API and an admin web app on
-  MySQL. No framework, no package manager.
+- **`lib/`** - the Flutter app (repository root).
+- **`php/`** - the backend: a plain PHP JSON API, a server-rendered admin
+  console, and the public landing page, all on MySQL. No framework, no
+  package manager.
 
 ## Features
 
-- **Email/password accounts** with JWT access + refresh sessions stored in
+**Accounts and profiles**
+- Email/password accounts with JWT access and refresh sessions kept in
   secure storage.
-- **Profile gating** — posting and requesting unlock after the profile is
+- Profile gating: posting and requesting unlock once the profile is
   complete (name and city).
-- **Trip feed** with filters for destination, origin and date window.
-- **Companion and package requests** with a request → accept/decline →
-  chat flow; chats open only after acceptance.
-- **Fare negotiation** — the poster can ask a fare for the trip and a
-  companion or package sender can offer one with the request. The detail
-  screen shows the asking fare, the server estimate and any offer.
-- **Unread chat badges** on the Chats tab, the chat list and each ride, so
-  a new message is never missed.
-- **Upfront fares** computed server-side from an editable pricing rule
-  (base fare, per-km, per-minute, minimum, vehicle multipliers, peak/night
-  surge and platform commission), with an even split across companions.
-- **Payments and receipts** — cash and wallet payments, tips, and card
-  payments recorded as a request (no card gateway is connected). Wallet
-  withdrawals and payment history are built in.
-- **Driver onboarding and verification** with an in-app application,
-  admin approval, and an earnings dashboard.
-- **Smart requests** with a 24-hour timer, server-side expiry, and cancel
-  with a reason.
-- **Safety** — SOS alerts with a public live-share link, and an admin
-  queue for them.
-- **In-app OpenStreetMap map** — Nominatim place search, OSRM driving
-  route and live positions for both parties while a ride is active. No
-  Google Maps SDK or API key.
-- **Photo uploads** — profile avatars and driver documents are picked from
-  the device and stored in MySQL, then served by the API (avatars public,
-  documents owner/admin only).
-- **Two-way ratings and reviews**, reports and blocking.
-- **In-app admin dashboard** (admin accounts only): users, drivers, rides,
-  reports, SOS alerts, payments and fare rules.
+- Ratings and reviews, reporting and blocking.
 
-Deliberately not included: push notifications (FCM), masked phone calls,
+**Trips and requests**
+- Trip feed with destination, origin and date filters.
+- Companion and package requests through a request, accept/decline and
+  chat flow; chats open only after acceptance.
+- Multiple requests per ride: the driver sees everyone asking and accepts
+  who they want, and can remove a companion accepted by mistake.
+- One ride at a time per person, as driver or companion, enforced by the
+  server.
+- Smart requests with a 24-hour timer, server-side expiry and cancellation
+  with a reason.
+- Full rides leave the feed; a companion who leaves frees the seat and the
+  ride returns.
+
+**Fares and payments**
+- Upfront fares computed from an editable pricing rule (base fare, per-km,
+  per-minute, minimum, vehicle multipliers, peak/night surge and platform
+  commission), with an even split across companions.
+- Fare negotiation: the poster can ask a fare, companions can offer one.
+- Cash, wallet and card payments (card is recorded as a request; no card
+  gateway is connected). Withdrawals require admin approval before money
+  leaves a wallet.
+
+**Drivers**
+- Driver onboarding with document uploads, admin review, a verified tick
+  and an earnings dashboard.
+
+**Safety**
+- SOS alerts with a live map link visible to the other party on the ride
+  and to the safety team.
+- Live positions and the path travelled for both parties while a ride is
+  active, on an in-app OpenStreetMap map (Nominatim search, OSRM routing;
+  no Google Maps SDK or API key).
+- Avatars and driver documents stored in MySQL and served by the API
+  (avatars public, documents owner/admin only).
+
+**Administration**
+- In-app admin dashboard for users, drivers, rides, reports, SOS, payouts
+  and fare rules.
+- Web console for the same operations plus driver document review and
+  withdrawal decisions.
+
+Deliberately out of scope: push notifications (FCM), masked phone calls,
 and card processing through a gateway. Card payments are recorded and
 settled manually.
 
@@ -63,8 +78,8 @@ flutter test
 flutter run
 ```
 
-Without configuration the app runs on a seeded demo backend so the whole UI
-works with no server. To use the real API, pass its URL at build time:
+Without configuration the app runs on a seeded demo backend, so the whole
+UI works with no server. To use the real API, pass its URL at build time:
 
 ```sh
 flutter run --dart-define=API_BASE_URL=http://localhost:8000
@@ -82,19 +97,19 @@ cp php/config.example.php php/config.php   # set DB credentials + JWT secret
 php -S localhost:8000 -t php/api             # local dev server
 ```
 
-On a server, Apache serves `php/api` (JSON API) and `php/admin` (admin web
-app) from the same MySQL database. Database, endpoint and deployment
-details are in [`php/README.md`](php/README.md).
-
+On a server, Apache serves `php/api` (JSON API), `php/admin` (admin web
+app) and `php/public` (landing page and APK download) from the same MySQL
+database. Database, endpoint and deployment details are in
+[`php/README.md`](php/README.md).
 
 ## Project layout
 
 ```
 lib/
   main.dart                 app entry + named routes
-  theme/co_ride_theme.dart  CO-Ride palette
+  theme/co_ride_theme.dart  CO-Ride palette (dark and light)
   core/                     validation, security helpers, pinned TLS
-                            certificate, fare-split maths
+                            certificate, fare-split maths, location
   models/models.dart        app data models
   data/repositories.dart    repository interfaces + demo implementation
   data/extras_repository.dart  fares, payments, wallet, driver, SOS, admin
@@ -106,26 +121,29 @@ lib/
   providers.dart            Riverpod providers
   widgets/                  shared widgets (status card, route line, photos)
   screens/                  auth, home, status, chat, profile, extras,
-                            driver, admin, map
+                            driver, admin, map, place picker, SOS map
 php/
   config.example.php        DB credentials + JWT secret template
   schema.sql                MySQL schema
   api/                      plain PHP JSON API (one file per endpoint)
   admin/                    server-rendered admin web app
+  public/                   landing page and APK download
+  tests/                    HTTP test passes for the API and admin app
 test/                       unit and widget tests
-SECURITY.md                 security notes and production checklist
 ```
 
 ## Design
 
-The UI uses the Haider design kit (`haider_ui`): a dark theme by default,
-Plus Jakarta Sans typography, a 4/8/12/16/24/32/48 spacing scale, road
-orange as the primary colour and sky blue as the accent on a deep
-slate-indigo background.
+The app UI uses the Haider design kit (`haider_ui`): a dark theme by
+default with an optional light theme, Plus Jakarta Sans typography, a
+4/8/12/16/24/32/48 spacing scale, road orange as the primary colour and
+sky blue as the accent on a deep slate-indigo background.
 
 ## Security
 
-See [SECURITY.md](SECURITY.md). In short: passwords are stored as bcrypt
-hashes, sessions live in secure storage, contact details are masked for
-other users, the server enforces every permission (profile gate, ownership,
-blocks, rate limits, admin role), and no secrets are committed.
+Passwords are stored as bcrypt hashes and sessions live in secure storage.
+Contact details are masked for other users, and the server enforces every
+permission (profile gate, ownership, blocks, rate limits, admin role)
+rather than trusting the client. Uploaded documents are readable only by
+their owner or an admin, withdrawals require an admin decision, and no
+secrets are committed to the repository.
