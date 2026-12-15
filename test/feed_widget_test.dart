@@ -59,7 +59,6 @@ void main() {
       id: 'u-new',
       name: 'Traveller',
       phone: '03011111111',
-      isPhoneVerified: true,
       createdAt: DateTime.now(),
     );
     repo.users[incomplete.id] = incomplete;

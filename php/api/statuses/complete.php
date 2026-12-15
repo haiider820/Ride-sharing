@@ -1,0 +1,49 @@
+<?php
+/** Mark your own ride as completed (also stops live tracking). */
+declare(strict_types=1);
+
+require_once dirname(__DIR__) . '/lib/bootstrap.php';
+
+require_method('POST');
+
+$user = require_auth();
+$id = query_id();
+$ride = fetch_one('SELECT * FROM ride_statuses WHERE id = ?', [$id]);
+if ($ride === null) {
+    json_error('not_found', 'Ride not found.', 404);
+}
+if ((int) $ride['user_id'] !== (int) $user['id']) {
+    json_error('forbidden', 'Only the poster can complete this ride.', 403);
+}
+if (!in_array($ride['status'], ['matched', 'full'], true)) {
+    json_error('validation', 'Only a matched ride can be completed.', 400);
+}
+// A ride never closes with an unpaid companion. The amount comes from the
+// companion's own payment, never from the driver.
+$unpaid = fetch_all(
+    "SELECT u.name FROM ride_requests r
+     JOIN users u ON u.id = r.requester_id
+     WHERE r.ride_status_id = ? AND r.status = 'accepted'
+       AND NOT EXISTS (
+         SELECT 1 FROM payments p
+         WHERE p.ride_status_id = r.ride_status_id
+           AND p.payer_id = r.requester_id
+           AND p.status IN ('paid', 'pending')
+       )",
+    [$id]
+);
+if ($unpaid !== []) {
+    $names = implode(', ', array_column($unpaid, 'name'));
+    json_error(
+        'payment_pending',
+        "Payment is not done yet ($names). The companion pays from their app, then you can complete the ride.",
+        400
+    );
+}
+
+q("UPDATE ride_statuses SET status = 'completed' WHERE id = ?", [$id]);
+// The trip is over: drop the shared positions and the breadcrumb trail.
+q('DELETE FROM ride_locations WHERE ride_status_id = ?', [$id]);
+q('DELETE FROM ride_location_points WHERE ride_status_id = ?', [$id]);
+$ride = fetch_one('SELECT * FROM ride_statuses WHERE id = ?', [$id]);
+json_success(ride_status_out($ride, $user, $user));

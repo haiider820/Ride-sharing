@@ -1,8 +1,10 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:co_ride/data/api_client.dart';
 import 'package:co_ride/data/api_mappers.dart';
 import 'package:co_ride/data/api_repository.dart';
+import 'package:co_ride/data/extras_repository.dart';
 import 'package:co_ride/data/session_store.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -89,13 +91,16 @@ void main() {
       String? seenAuth;
       final mock = MockClient((request) async {
         seenAuth = request.headers['Authorization'];
-        if (request.url.path == '/feed') {
-          return http.Response(jsonEncode([_statusJson()]), 200);
+        if (request.url.path.endsWith('/statuses/list.php')) {
+          return http.Response(
+            jsonEncode({'ok': true, 'data': [_statusJson()]}),
+            200,
+          );
         }
         return http.Response('not found', 404);
       });
       final client = ApiClient(
-        baseUrl: 'http://localhost:8000',
+        baseUrl: 'https://api.co-ride.test/api',
         session: session,
         httpClient: mock,
       );
@@ -117,12 +122,16 @@ void main() {
       );
       final mock = MockClient((request) async {
         return http.Response(
-          jsonEncode({'detail': 'Complete your profile first.'}),
+          jsonEncode({
+            'ok': false,
+            'error': 'require_profile_complete',
+            'message': 'Complete your profile first.',
+          }),
           403,
         );
       });
       final client = ApiClient(
-        baseUrl: 'http://localhost:8000',
+        baseUrl: 'https://api.co-ride.test/api',
         session: session,
         httpClient: mock,
       );
@@ -146,24 +155,30 @@ void main() {
       );
       var feedCalls = 0;
       final mock = MockClient((request) async {
-        if (request.url.path == '/auth/refresh') {
+        if (request.url.path.endsWith('/auth/refresh.php')) {
           return http.Response(
             jsonEncode({
-              'access_token': 'fresh-access',
-              'refresh_token': 'refresh-2',
+              'ok': true,
+              'data': {
+                'access_token': 'fresh-access',
+                'refresh_token': 'refresh-2',
+              },
             }),
             200,
           );
         }
-        if (request.url.path == '/feed') {
+        if (request.url.path.endsWith('/statuses/list.php')) {
           feedCalls++;
           if (feedCalls == 1) return http.Response('unauthorized', 401);
-          return http.Response(jsonEncode([_statusJson()]), 200);
+          return http.Response(
+            jsonEncode({'ok': true, 'data': [_statusJson()]}),
+            200,
+          );
         }
         return http.Response('not found', 404);
       });
       final client = ApiClient(
-        baseUrl: 'http://localhost:8000',
+        baseUrl: 'https://api.co-ride.test/api',
         session: session,
         httpClient: mock,
       );
@@ -171,6 +186,66 @@ void main() {
       expect(feedCalls, 2);
       expect(await session.readAccessToken(), 'fresh-access');
       expect(feed.length, 1);
+    });
+
+    test('upload reports byte progress and retries once on 401', () async {
+      final store = <String, String>{};
+      _mockSecureStorage(store);
+      final session = SessionStore();
+      await session.saveApiTokens(
+        accessToken: 'stale-access',
+        refreshToken: 'refresh-1',
+      );
+      final dir = Directory.systemTemp.createTempSync('co_ride_upload');
+      final file = File('${dir.path}${Platform.pathSeparator}doc.png')
+        ..writeAsBytesSync(List<int>.filled(4096, 7));
+      var uploads = 0;
+      final mock = MockClient((request) async {
+        if (request.url.path.endsWith('/auth/refresh.php')) {
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'data': {
+                'access_token': 'fresh-access',
+                'refresh_token': 'refresh-2',
+              },
+            }),
+            200,
+          );
+        }
+        if (request.url.path.endsWith('/photos/upload.php')) {
+          uploads++;
+          if (uploads == 1) return http.Response('unauthorized', 401);
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'data': {'id': '9', 'url': '/photos/get.php?id=9'},
+            }),
+            201,
+          );
+        }
+        return http.Response('not found', 404);
+      });
+      final client = ApiClient(
+        baseUrl: 'https://api.co-ride.test/api',
+        session: session,
+        httpClient: mock,
+      );
+      final progress = <double>[];
+      final data = await client.uploadFile(
+        '/photos/upload.php',
+        filePath: file.path,
+        field: 'file',
+        fields: {'kind': 'driver_id'},
+        onProgress: progress.add,
+      ) as Map<String, dynamic>;
+
+      expect(uploads, 2);
+      expect(progress, isNotEmpty);
+      expect(progress.last, closeTo(1, 0.0001));
+      expect(data['url'], '/photos/get.php?id=9');
+      expect(await session.readAccessToken(), 'fresh-access');
+      dir.deleteSync(recursive: true);
     });
   });
 
@@ -181,6 +256,48 @@ void main() {
       expect(status.acceptsPackage, isTrue);
       expect(poster!.name, 'Ayesha Khan');
       expect(poster.phone, '03011234567');
+    });
+
+    test('tracking JSON includes the live trail points', () async {
+      final store = <String, String>{};
+      _mockSecureStorage(store);
+      final session = SessionStore();
+      await session.saveApiTokens(
+        accessToken: 'access-1',
+        refreshToken: 'refresh-1',
+      );
+      final mock = MockClient((request) async {
+        return http.Response(
+          jsonEncode({
+            'ok': true,
+            'data': [
+              {
+                'user_id': 'u-2',
+                'name': 'Bilal',
+                'lat': 31.52,
+                'lng': 74.35,
+                'updated_at': '2026-12-14 10:00:10',
+                'trail': [
+                  {'lat': 31.51, 'lng': 74.34, 'at': '2026-12-14 10:00:00'},
+                  {'lat': 31.52, 'lng': 74.35, 'at': '2026-12-14 10:00:10'},
+                ],
+              },
+            ],
+          }),
+          200,
+        );
+      });
+      final client = ApiClient(
+        baseUrl: 'https://api.co-ride.test/api',
+        session: session,
+        httpClient: mock,
+      );
+      final positions = await ApiExtrasRepository(client).getTracking('s-1');
+      expect(positions, hasLength(1));
+      expect(positions.first.name, 'Bilal');
+      expect(positions.first.trail, hasLength(2));
+      expect(positions.first.trail.last.lat, 31.52);
+      expect(positions.first.trail.last.lng, 74.35);
     });
 
     test('requestFromJson reads package fields', () {

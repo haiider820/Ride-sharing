@@ -1,3 +1,4 @@
+import 'package:co_ride/data/api_mappers.dart';
 import 'package:co_ride/data/demo_seed.dart';
 import 'package:co_ride/data/repositories.dart';
 import 'package:co_ride/models/models.dart';
@@ -8,7 +9,6 @@ AppUser testUser(String id, String name, {String? city}) => AppUser(
       name: name,
       phone: '0300000000${id.substring(id.length - 1)}',
       photoUrl: 'https://example.com/photos/$id.jpg',
-      isPhoneVerified: true,
       city: city ?? 'Lahore',
       createdAt: DateTime.now(),
     );
@@ -202,7 +202,6 @@ void main() {
         id: 'u-new',
         name: 'Traveller',
         phone: '03011111111',
-        isPhoneVerified: true,
         createdAt: DateTime.now(),
       );
       repo.users[incomplete.id] = incomplete;
@@ -246,27 +245,26 @@ void main() {
       expect(await repo.feed(viewerId: 'u-nobody'), isNotEmpty);
     });
 
-    test('isProfileComplete needs name + photo + phone-verified', () {
+    test('isProfileComplete needs a real name and a city', () {
       // Placeholder name.
       expect(testUser('u-1', 'Traveller').isProfileComplete, isFalse);
-      // No photo.
+      // Missing city.
       expect(
         AppUser(
           id: 'u-2',
           name: 'Ali',
           phone: '03011111111',
-          isPhoneVerified: true,
           createdAt: DateTime.now(),
         ).isProfileComplete,
         isFalse,
       );
-      // Phone not verified.
+      // Blank city.
       expect(
         AppUser(
           id: 'u-3',
           name: 'Ali',
           phone: '03011111111',
-          photoUrl: 'https://example.com/photos/u-3.jpg',
+          city: '   ',
           createdAt: DateTime.now(),
         ).isProfileComplete,
         isFalse,
@@ -278,8 +276,7 @@ void main() {
           id: 'u-5',
           name: 'Ali Raza',
           phone: '03011111111',
-          photoUrl: 'https://example.com/photos/u-5.jpg',
-          isPhoneVerified: true,
+          city: 'Lahore',
           createdAt: DateTime.now(),
         ).isProfileComplete,
         isTrue,
@@ -457,6 +454,65 @@ void main() {
         ),
         throwsStateError,
       );
+    });
+  });
+
+  group('request history', () {
+    RideRequest request({
+      RequestState status = RequestState.pending,
+      RideStatusState rideState = RideStatusState.active,
+    }) =>
+        RideRequest(
+          id: 'r-1',
+          rideStatusId: 's-1',
+          requesterId: 'u-b',
+          status: status,
+          rideState: rideState,
+          createdAt: DateTime.now(),
+        );
+
+    test('open requests stay in the active tab', () {
+      expect(request().isHistory, isFalse);
+      expect(request(status: RequestState.accepted).isHistory, isFalse);
+    });
+
+    test('declined, cancelled and expired requests move to history', () {
+      for (final status in [
+        RequestState.declined,
+        RequestState.cancelled,
+        RequestState.expired,
+      ]) {
+        expect(request(status: status).isHistory, isTrue, reason: '$status');
+      }
+    });
+
+    test('accepted requests move to history when the ride ended', () {
+      for (final state in [
+        RideStatusState.completed,
+        RideStatusState.cancelled,
+        RideStatusState.expired,
+      ]) {
+        expect(
+          request(status: RequestState.accepted, rideState: state).isHistory,
+          isTrue,
+          reason: '$state',
+        );
+      }
+    });
+
+    test('the API ride state drives history', () {
+      final parsed = requestFromJson({
+        'id': 'r-1',
+        'ride_status_id': 's-1',
+        'requester_id': 'u-b',
+        'status': 'accepted',
+        'offer_fare': 900,
+        'created_at': '2026-01-01T10:00:00',
+        'ride_status': {'id': 's-1', 'status': 'completed'},
+      }).request;
+      expect(parsed.rideState, RideStatusState.completed);
+      expect(parsed.isHistory, isTrue);
+      expect(parsed.offerFare, 900);
     });
   });
 

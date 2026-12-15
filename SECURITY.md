@@ -1,75 +1,73 @@
 # CO-Ride — Security
 
-High security is a first-class requirement for this app: people trust
-strangers with real travel plans. This document states the threat model,
-what is enforced where, and what still needs server-side setup before
-production.
-
-**Backend: FastAPI + MySQL. Firebase is used ONLY for push notifications
-(FCM) via `firebase-admin` — no Firestore, no Firebase Auth, no Firebase
-Storage anywhere in CO-Ride.**
+Security is a first-class requirement for this app: people trust strangers
+with real travel plans. This document states the threat model, what is
+enforced where, and what still needs server-side setup before production.
 
 ## Threat model
 
 | Threat | Defence |
 |---|---|
-| Fake accounts posting/requesting | Phone OTP mandatory before any post or request; profile (name + photo + verified phone) required on top |
-| Stalking via exact addresses | Feed shows general area/landmark only; coarse geo (~1 km); exact pickup only in chat after acceptance |
-| Phone-number harvesting | Numbers masked (`03xx-xxxx123`) everywhere except an accepted chat |
-| Spam / mass posting | Client rate limits (3 statuses/day, 5 requests/hour, OTP resend 60 s) + server-side limits in FastAPI |
+| Fake accounts posting/requesting | Email + password accounts; profile (name + city) required before any post or request |
+| Stalking via exact addresses | Feed shows general area/landmark only; exact pickup only in chat after acceptance |
+| Contact-detail harvesting | Contact details are masked everywhere except the owner and an accepted chat |
+| Spam / mass posting | Client rate limits (3 statuses/day, 5 requests/hour) + the same limits enforced in the PHP API |
 | Impersonation / fake ratings | Ratings only move through real reviews, one per ride per reviewer, only for matched rides |
-| Harassment / no-show / unsafe behaviour | Report categories + block (blocked users can never see or request your statuses) |
+| Harassment / no-show / unsafe behaviour | Report categories + block (blocked users can never see or request your statuses) + SOS alerts |
 | XSS / injection in notes & chat | All free text is sanitised (tags stripped, control chars removed, length-capped) and rendered as plain text only |
 | Stolen session | JWT access (30 min) + refresh (7 days) in flutter_secure_storage only, wiped on logout; never in SharedPreferences or logs |
+| Credential stuffing | Passwords hashed with bcrypt; generic "invalid email or password" errors |
+| Privilege escalation | The admin role is checked server-side on every admin endpoint; the dashboard is only a UI |
+| Wallet abuse | Balances change only through server-side payment and withdrawal logic; the client can never set a fare |
 | Secrets in the repo | No API keys, passwords or service-account JSON committed (.env.example only; see below) |
 
 ## What is enforced where
 
 ### Client (this repo — verified by tests)
 
-- `lib/core/validation.dart` — PK phone format, future departure (≤ 30 days),
-  companion limit 1–6, place names (letters only), message/note length caps,
-  OTP 6 digits, package description + weight (0.1–30 kg).
-- `lib/core/security.dart` — phone masking, OTP resend cooldown (60 s),
-  `RateLimiter` (3 statuses/day, 5 requests/hour), coarse geo rounding.
+- `lib/core/validation.dart` — email and password rules, future departure
+  (≤ 30 days), companion limit 1–6, place names (letters only),
+  message/note length caps, package description + weight (0.1–30 kg).
+- `lib/core/security.dart` — contact-detail masking, `RateLimiter`
+  (3 statuses/day, 5 requests/hour), coarse geo rounding.
 - `lib/data/repositories.dart` (`DemoRideRepository`) — profile gating
-  (incomplete profile cannot post or request), blocked-user filtering in the
-  feed, accept only while spots remain and the status is live, chat threads
-  only for accepted requests, one review per ride per reviewer, package
-  requests only on statuses where `acceptsPackage` is true.
+  (an incomplete profile cannot post or request), blocked-user filtering in
+  the feed, accept only while spots remain and the status is live, chat
+  threads only for accepted requests, one review per ride per reviewer,
+  package requests only on statuses where `acceptsPackage` is true.
 - `lib/data/api_client.dart` / `lib/data/api_repository.dart` — the real
-  path to the FastAPI server; JWT in the Authorization header, one 401
+  path to the PHP API; JWT in the Authorization header, one 401
   refresh retry, 403 profile-gate and 429 rate-limit errors surfaced to
   the UI instead of silent failures.
 - `lib/data/session_store.dart` — session in flutter_secure_storage only,
   expiry-checked, cleared on logout.
 
-### Server (FastAPI — enforced in code, tested in backend/tests/test_api.py)
+### Server (PHP API, MySQL — enforced in code, tested on the server)
 
-- `app/deps.py` — `require_profile_complete` rejects POST /statuses and
-  POST /statuses/{id}/requests with 403 when the profile is incomplete;
-  `is_accepted_companion` gates chat access; phone masking in `user_out`
-  (full phone only to the accepted pair); blocked users filtered out of
-  the feed server-side.
-- `app/routers/*` — OTP hashed in the DB (never plain), 5-minute expiry,
-  max 5 attempts, 60 s resend cooldown; rate limits (3 statuses/day,
-  5 requests/hour); input validation on every endpoint (PK phone, future
-  departure, companion limit 1–6, message caps, package declaration for
-  package requests); request readable only by poster + requester; chat
-  readable only by its 2 participants after acceptance; reviews one per
-  ride per reviewer, only for matched rides; report writable by the
-  reporter only; status auto-expiry via `POST /jobs/expire-statuses`
-  (cron on the server).
+- `php/api/lib/auth.php` — `require_complete_profile` rejects POST
+  statuses and requests with 403 when the profile is incomplete;
+  `require_admin` gates every admin route; suspended accounts are rejected
+  on every authenticated call; blocked users are filtered out of the feed
+  server-side.
+- `php/api/lib/jwt.php` + `password_hash()` (bcrypt) for credentials and
+  short-lived signed tokens.
+- `php/api/*` — rate limits (3 statuses/day, 5 requests/hour) stored in
+  MySQL; input validation on every endpoint (email, future departure,
+  companion limit 1–6, message caps, package declaration for package
+  requests); a request is readable only by its poster and requester; a
+  chat is readable only by its 2 participants after acceptance; reviews
+  one per ride per reviewer, only for matched rides; a report is writable
+  by the reporter only; status auto-expiry (cron on the server);
+  server-computed fares only.
 - Client limits alone are never the whole defence.
 
 ## Profile gating
 
-Flow: OTP login → profile setup (name, photo, phone verified) →
-features unlock. The feed is readable before that as a read-only preview
-(demo/seeded statuses), but Post Status and Request to Join are locked in
-the UI (tap → redirect to the "Complete your profile" screen) AND
-rejected by the repository and by the FastAPI server (403). Completing the
-profile unlocks both immediately, no restart.
+Flow: sign in → profile setup (name and city) → features unlock. The feed
+is readable before that as a read-only preview, but Post Status and
+Request to Join are locked in the UI (tap → redirect to the "Complete your
+profile" screen) AND rejected by the repository and by the PHP API
+(403). Completing the profile unlocks both immediately, no restart.
 
 ## Package rules
 
@@ -91,44 +89,45 @@ chat flow, with these rules:
 4. **Same privacy rule as people.** The package's exact pickup/drop
    addresses are exchanged in chat only after acceptance. The status and
    the feed show the general area/landmark only.
-5. **No payment in the app (MVP).** Any cost split for a parcel is agreed
-   in chat, exactly like a passenger fare split. No cash is carried for
-   the parcel itself — see rule 1.
+5. **Payment.** Any cost split for a parcel is agreed in chat, exactly like
+   a passenger fare split. No cash is carried for the parcel itself — see
+   rule 1.
 6. **Liability.** CO-Ride is a matching app, not a courier. The carrier
    accepts a parcel at their own discretion; the sender is responsible
    for packing it so it survives a car boot.
+
+## Payments
+
+Fares are always computed server-side from the stored pricing rule. Cash
+and wallet payments settle fully; card payments are recorded as a pending
+intent because no card gateway is integrated. Wallet balances are only
+changed by the server's payment and withdrawal logic, never by the client.
 
 ## Privacy by design
 
 - No exact home address is ever required. Origin/destination default to a
   general area or landmark.
 - Origin/destination geo is coarse only (rounded to ~1 km) in list queries.
-- Phone numbers are masked until a request is accepted; the full number is
-  visible only inside the accepted chat.
+- Contact details are masked until a request is accepted; the full details
+  are visible only inside the accepted chat.
 - Share-trip-with-trusted-contact shares destination + time + poster name
-  only — no live location, no tracking without consent.
+  only; SOS live share publishes trip progress, not location.
 - Gender preference is an optional, user-controlled filter.
 
 ## Secrets
 
-- No API keys, passwords, Firebase service-account JSON or keystores are
-  committed.
-- `.env.example` documents the only variables; real values live in `.env`
-  (gitignored) — on the server only. The Flutter app has no secrets at all.
-- The FCM service-account JSON is referenced by path in `backend/.env`
-  (`FIREBASE_SERVICE_ACCOUNT_PATH`) and must live on the server only.
+- No API keys, passwords, service-account JSON or keystores are committed.
+- `php/config.example.php` documents the only backend variables; real
+  values live in `php/config.php` (gitignored) on the server only. The
+  Flutter app has no secrets at all.
+- Admin credentials are created on the server and never shipped in the app.
 - Never paste a secret into chat, logs or tests.
 
 ## What still needs doing before production
 
-1. Provision the MySQL server and set `DATABASE_URL` + a strong
-   `SECRET_KEY` in `backend/.env`.
-2. Wire a real SMS provider for OTP (`SMS_PROVIDER` in `backend/.env`;
-   dev mode prints a fixed code to the server log — never enable it in
-   production).
-3. Create the Firebase project for FCM only, add the service-account
-   JSON to the server (never to the repo), and set
-   `FIREBASE_SERVICE_ACCOUNT_PATH`.
-4. Schedule `POST /jobs/expire-statuses` on a cron (e.g. every 5 minutes)
-   and run the backend behind HTTPS.
+1. Provision a managed database and set the DB credentials + a strong
+   JWT secret in `php/config.php`.
+2. Serve the API and admin app behind HTTPS with a reverse proxy.
+3. Schedule the status-expiry job on a cron.
+4. Connect a card gateway if card payments should settle automatically.
 5. Rotate any key that was ever pasted in chat or committed by mistake.

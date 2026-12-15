@@ -2,18 +2,27 @@ import 'package:co_ride/core/validation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  group('PK phone', () {
-    test('accepts 03XX-XXXXXXX and +92 forms', () {
-      expect(normalisePkPhone('0301-2345678'), '03012345678');
-      expect(normalisePkPhone('+92 301 2345678'), '03012345678');
-      expect(normalisePkPhone('03012345678'), '03012345678');
+  group('email', () {
+    test('normalises case and whitespace', () {
+      expect(normaliseEmail('  Ayesha@Example.COM '), 'ayesha@example.com');
     });
 
-    test('rejects short, landline and foreign numbers', () {
-      expect(isValidPkPhone('0301234567'), isFalse);
-      expect(isValidPkPhone('021-1234567'), isFalse);
-      expect(isValidPkPhone('+1 555 123 4567'), isFalse);
-      expect(isValidPkPhone(''), isFalse);
+    test('accepts a valid address', () {
+      expect(validateEmail('ayesha@example.com'), isNull);
+    });
+
+    test('rejects empty, malformed and foreign input', () {
+      expect(validateEmail(''), isNotNull);
+      expect(validateEmail('not-an-email'), isNotNull);
+      expect(validateEmail('a@b'), isNotNull);
+    });
+  });
+
+  group('password', () {
+    test('requires 8–128 characters', () {
+      expect(validatePassword('short'), isNotNull);
+      expect(validatePassword('longenough'), isNull);
+      expect(validatePassword('a' * 129), isNotNull);
     });
   });
 
@@ -71,14 +80,6 @@ void main() {
       expect(validatePackageWeight(0), isNotNull);
       expect(validatePackageWeight(31), isNotNull);
       expect(validatePackageWeight(8), isNull);
-    });
-  });
-
-  group('OTP', () {
-    test('exactly 6 digits', () {
-      expect(isValidOtp('123456'), isTrue);
-      expect(isValidOtp('12345'), isFalse);
-      expect(isValidOtp('12345a'), isFalse);
     });
   });
 }

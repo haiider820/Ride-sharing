@@ -1,171 +1,131 @@
-# CO-Ride — Carpool Status App
+# CO-Ride
 
-Post a trip status, find companions heading the same way, travel together.
-A ride can carry a person, a package, or both.
+CO-Ride is a carpool and ride-matching app. A traveller posts a trip status
+("Going to Rawalpindi tomorrow at 3 PM"), other travellers heading the same
+way request to join, and once the poster accepts, the two chat, confirm the
+details, and travel together. A trip can carry a companion, a package, or
+both.
 
-## What it is
+The project ships as two parts:
 
-CO-Ride is a lightweight Flutter carpool/ride-matching app built around
-status posts and departure times. Instead of browsing fixed routes, a user
-posts a short status — "Going to Rawalpindi tomorrow at 3 PM" — and anyone
-heading the same way can request to join. If the poster accepts, the two
-chat, confirm details and travel together.
+- **`lib/`** — the Flutter app (this repository root).
+- **`php/`** — the backend: a plain PHP JSON API and an admin web app on
+  MySQL. No framework, no package manager.
 
-## Backend: FastAPI + MySQL (+ FCM for push only)
+## Features
 
-There is **no Firebase backend**. The backend is FastAPI (Python) +
-MySQL, in `backend/`. Firebase is used ONLY for push notifications
-(FCM) — `firebase-admin` sends notifications, nothing else.
+- **Email/password accounts** with JWT access + refresh sessions stored in
+  secure storage.
+- **Profile gating** — posting and requesting unlock after the profile is
+  complete (name and city).
+- **Trip feed** with filters for destination, origin and date window.
+- **Companion and package requests** with a request → accept/decline →
+  chat flow; chats open only after acceptance.
+- **Fare negotiation** — the poster can ask a fare for the trip and a
+  companion or package sender can offer one with the request. The detail
+  screen shows the asking fare, the server estimate and any offer.
+- **Unread chat badges** on the Chats tab, the chat list and each ride, so
+  a new message is never missed.
+- **Upfront fares** computed server-side from an editable pricing rule
+  (base fare, per-km, per-minute, minimum, vehicle multipliers, peak/night
+  surge and platform commission), with an even split across companions.
+- **Payments and receipts** — cash and wallet payments, tips, and card
+  payments recorded as a request (no card gateway is connected). Wallet
+  withdrawals and payment history are built in.
+- **Driver onboarding and verification** with an in-app application,
+  admin approval, and an earnings dashboard.
+- **Smart requests** with a 24-hour timer, server-side expiry, and cancel
+  with a reason.
+- **Safety** — SOS alerts with a public live-share link, and an admin
+  queue for them.
+- **In-app OpenStreetMap map** — Nominatim place search, OSRM driving
+  route and live positions for both parties while a ride is active. No
+  Google Maps SDK or API key.
+- **Photo uploads** — profile avatars and driver documents are picked from
+  the device and stored in MySQL, then served by the API (avatars public,
+  documents owner/admin only).
+- **Two-way ratings and reviews**, reports and blocking.
+- **In-app admin dashboard** (admin accounts only): users, drivers, rides,
+  reports, SOS alerts, payments and fare rules.
+
+Deliberately not included: push notifications (FCM), masked phone calls,
+and card processing through a gateway. Card payments are recorded and
+settled manually.
+
+## Running the app
+
+Requirements: Flutter 3.35 or newer.
 
 ```sh
-cd backend
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-cp .env.example .env   # set DATABASE_URL, SECRET_KEY, SMS settings
-.venv/bin/python -m app.seed      # demo Pakistani intercity data
-.venv/bin/uvicorn app.main:app --reload
-# API docs: http://localhost:8000/docs
+flutter pub get
+flutter analyze
+flutter test
+flutter run
 ```
 
-MySQL setup and the full endpoint table are in `backend/README.md`.
-Tests run without a live MySQL (SQLite in-memory for tests only):
+Without configuration the app runs on a seeded demo backend so the whole UI
+works with no server. To use the real API, pass its URL at build time:
 
 ```sh
-.venv/bin/python -m pytest tests/ -q
+flutter run --dart-define=API_BASE_URL=http://localhost:8000
 ```
 
-## Run the app (demo build — no server needed)
+## Running the backend
 
-The app runs fully on a seeded demo backend (realistic Pakistani intercity
-statuses). No server, no keys, no SMS.
+Requirements: PHP 8.1+ with `pdo_mysql`, MySQL 8, and Apache (or any web
+server with PHP).
 
 ```sh
-cd co-ride
-~/flutter_sdk_335/bin/flutter pub get
-~/flutter_sdk_335/bin/flutter analyze   # must be 0 issues
-~/flutter_sdk_335/bin/flutter test      # must pass
-~/flutter_sdk_335/bin/flutter run
+mysql -e "CREATE DATABASE co_ride CHARACTER SET utf8mb4;"
+mysql co_ride < php/schema.sql
+cp php/config.example.php php/config.php   # set DB credentials + JWT secret
+php -S localhost:8000 -t php/api             # local dev server
 ```
 
-Demo login: any Pakistani mobile number (e.g. `0301-2345678`) — the OTP
-screen accepts any 6-digit code and says so on screen. After login,
-complete your profile (name + photo + verified phone) to unlock posting
-and requesting; the feed is browsable before that as a read-only preview.
+On a server, Apache serves `php/api` (JSON API) and `php/admin` (admin web
+app) from the same MySQL database. Database, endpoint and deployment
+details are in [`php/README.md`](php/README.md).
 
-## Run the app against the real backend
-
-```sh
-~/flutter_sdk_335/bin/flutter run \
-  --dart-define API_BASE_URL=http://localhost:8000
-```
-
-With `API_BASE_URL` set, the app uses the FastAPI client (`lib/data/api_client.dart`
-+ `lib/data/api_repository.dart`) for auth, feed, posting, requests, chat,
-reviews, reports and blocks. Without it, the app runs on the demo backend
-(clearly labelled demo-only). The repository interface is the same either
-way, so no screen changes when switching.
-
-Auth in API mode: `/auth/request-otp` sends a real SMS code (dev mode on
-the server prints a fixed code to the log — see `backend/README.md`);
-`/auth/verify-otp` returns JWT access + refresh tokens, stored in
-`flutter_secure_storage` only.
-
-## Profile gating
-
-OTP login → profile setup (name, photo, phone verified) → Post Status
-and Request to Join unlock. The feed stays visible beforehand in read-only
-preview mode. Tapping a locked button redirects to the "Complete your
-profile" screen. Gating is enforced in the repository (demo AND the
-FastAPI server rejects POST /statuses and POST /statuses/{id}/requests
-with 403 when the profile is incomplete) and in the UI; completing the
-profile unlocks both buttons immediately, no app restart.
-
-## Package support
-
-A status can also carry a package (`RideStatus.acceptsPackage` + short
-package-terms note on the Post Status form). A request is either
-`companion` or `package` (`RideRequest.requestType`); a package request
-carries a description, approximate size/weight and a drop-off contact.
-The same request → accept → chat flow applies, and the package's exact
-pickup/drop is shared in chat only after acceptance. Package rules
-(contents declaration, limits, liability) are in SECURITY.md.
 
 ## Project layout
 
 ```
 lib/
-  main.dart                 routes (Navigator 1, named routes)
-  theme/co_ride_theme.dart  CO-Ride palette (slate-indigo / orange / sky)
-  core/validation.dart      input validation (phone, dates, limits, packages)
-  core/security.dart        phone masking, OTP cooldown, rate limits, coarse geo
-  models/models.dart        User, RideStatus, RideRequest, Chat, Review, Report
+  main.dart                 app entry + named routes
+  theme/co_ride_theme.dart  CO-Ride palette
+  core/                     validation, security helpers, pinned TLS
+                            certificate, fare-split maths
+  models/models.dart        app data models
   data/repositories.dart    repository interfaces + demo implementation
-  data/api_client.dart      REST client (JWT, 401 refresh retry, error mapping)
+  data/extras_repository.dart  fares, payments, wallet, driver, SOS, admin
+  data/api_client.dart      REST client (JWT, refresh retry, error mapping)
   data/api_mappers.dart     JSON <-> model mappers
-  data/api_repository.dart  Api*Repository implementations of the interfaces
-  data/demo_seed.dart       realistic Pakistani intercity demo data
-  data/session_store.dart   secure-storage session + demo OTP auth + API tokens
-  providers.dart            Riverpod providers (API vs demo chosen by dart-define)
-  widgets/route_line.dart   CO-Ride's living thing: animated route-line
-  widgets/common.dart       StatusCard, UserAvatar, formatting
-  screens/auth.dart         splash, onboarding, phone login, OTP
-  screens/home.dart         home shell, feed, post status (person/package)
-  screens/status.dart       status detail, my rides, requests
-  screens/chat.dart         chat list, 1:1 chat (after acceptance only)
-  screens/profile.dart      profile, edit/setup, rate & review, settings, report
-backend/
-  app/                      FastAPI app (routers, models, schemas, security)
-  tests/test_api.py         TestClient smoke tests (profile gate, accept flow)
-  requirements.txt          pinned deps
-  .env.example              DATABASE_URL, SECRET_KEY, SMS, FCM settings
-  README.md                 MySQL setup, run commands, endpoint table, FCM setup
-test/                       unit + widget + API-client + backend-contract tests
-SECURITY.md                 threat model, package rules, production checklist
-APP_BRIEF.md                design brief (Rule 10 research, palette, screens)
+  data/api_repository.dart  API implementations of the interfaces
+  data/demo_seed.dart       seeded demo data
+  data/session_store.dart   secure-storage session + demo auth
+  providers.dart            Riverpod providers
+  widgets/                  shared widgets (status card, route line, photos)
+  screens/                  auth, home, status, chat, profile, extras,
+                            driver, admin, map
+php/
+  config.example.php        DB credentials + JWT secret template
+  schema.sql                MySQL schema
+  api/                      plain PHP JSON API (one file per endpoint)
+  admin/                    server-rendered admin web app
+test/                       unit and widget tests
+SECURITY.md                 security notes and production checklist
 ```
 
 ## Design
 
-Built from the Haider design kit (`haider-design-kit`, `haider_ui` 0.4.0):
-dark theme default, Plus Jakarta Sans via `HaiderText.*`, spacing only
-4/8/12/16/24/32/48, one primary (road orange `#FF8A3D`) + one accent
-(sky `#7DD3FC`) on a deep slate-indigo background (`#12102B`). The living
-thing is an animated route-line (CustomPainter) on splash + empty states
-only — hero screens get one, work screens get none. See APP_BRIEF.md.
-
-## PC APK build (Haider's PC only — the VM cannot build APKs)
-
-The VM's Gradle daemon IPC is broken (documented in ~/AGENTS.md) — never
-run `flutter build apk` on the VM. On the PC:
-
-```powershell
-# 1. Pull first and confirm the tip
-git pull
-git rev-parse HEAD   # must match the pushed tip before building
-
-# 2. Clean stale intermediates (paths with spaces reuse old kernels)
-Remove-Item -Recurse -Force build\app\intermediates\flutter, build\app\intermediates\assets
-
-# 3. Build (point at the deployed API server, or omit for demo mode)
-flutter build apk --release --dart-define API_BASE_URL=https://api.co-ride.example
-```
-
-## Push notifications (FCM only)
-
-The server sends FCM notifications on new requests, acceptance/decline
-and new chat messages, via `firebase-admin` only. Setup (server side):
-
-1. Create a Firebase project — used ONLY for Cloud Messaging.
-2. Create a service account, download its JSON, and point
-   `FIREBASE_SERVICE_ACCOUNT_PATH` at it in `backend/.env`
-   (never commit the JSON; see `backend/README.md`).
-3. The app registers its FCM token with `POST /devices/register-token`.
-
-No Firestore, no Firebase Auth, no Firebase Storage anywhere in CO-Ride.
+The UI uses the Haider design kit (`haider_ui`): a dark theme by default,
+Plus Jakarta Sans typography, a 4/8/12/16/24/32/48 spacing scale, road
+orange as the primary colour and sky blue as the accent on a deep
+slate-indigo background.
 
 ## Security
 
-See SECURITY.md — threat model, what is enforced where, profile gating,
-package rules, and the production checklist. Summary: phone OTP mandatory,
-masked numbers, coarse geo only, exact pickup after acceptance only,
-rate limits client + server, sessions in secure storage only, no secrets
-committed.
+See [SECURITY.md](SECURITY.md). In short: passwords are stored as bcrypt
+hashes, sessions live in secure storage, contact details are masked for
+other users, the server enforces every permission (profile gate, ownership,
+blocks, rate limits, admin role), and no secrets are committed.

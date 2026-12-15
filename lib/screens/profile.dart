@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:haider_ui/haider_ui.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../core/validation.dart';
 import '../models/models.dart';
 import '../providers.dart';
 import '../widgets/common.dart';
+import '../widgets/upload_fill_button.dart';
 
 /// Profile (work screen): own or another user's identity, rating history,
 /// trip count. Rating starts at 0 and only moves through real reviews.
@@ -29,15 +31,18 @@ class ProfileScreen extends ConsumerWidget {
       appBar: AppBar(
         title: Text(isMine ? 'My profile' : 'Profile'),
         actions: [
-          if (!isMine)
+          if (isMine)
+            IconButton(
+              icon: const Icon(Icons.settings_rounded),
+              tooltip: 'Settings',
+              onPressed: () => Navigator.pushNamed(context, '/settings'),
+            )
+          else
             IconButton(
               icon: const Icon(Icons.flag_rounded),
               tooltip: 'Report',
-              onPressed: () => Navigator.pushNamed(
-                context,
-                '/report',
-                arguments: id,
-              ),
+              onPressed: () =>
+                  Navigator.pushNamed(context, '/report', arguments: id),
             ),
         ],
       ),
@@ -67,97 +72,194 @@ class _ProfileBody extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final p = context.haider;
+    // Admins run the platform: reviews, wallet, driver centre and SOS are
+    // rider features and have no meaning for them.
+    final isAdmin = user.isAdmin;
     return ListView(
       padding: const EdgeInsets.all(HaiderSpacing.s16),
       children: [
-        Row(
+        Column(
           children: [
-            UserAvatar(user: user, size: 64),
-            const SizedBox(width: HaiderSpacing.s16),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(user.name, style: HaiderText.title),
-                      ),
-                      if (user.isVerified) ...[
-                        const SizedBox(width: HaiderSpacing.s4),
-                        Icon(Icons.verified_rounded,
-                            size: 20, color: p.primary),
-                      ],
-                    ],
+            // The face first...
+            UserAvatar(user: user, size: 96),
+            // ...and the way to change it right under it.
+            if (isMine) ...[
+              const SizedBox(height: HaiderSpacing.s8),
+              const _AvatarUploadButton(),
+            ],
+            const SizedBox(height: HaiderSpacing.s16),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Flexible(
+                  child: Text(
+                    user.name,
+                    style: HaiderText.title,
+                    textAlign: TextAlign.center,
                   ),
-                  if (user.city != null)
-                    Text(user.city!,
-                        style: HaiderText.small.copyWith(color: p.inkMuted)),
-                  Text(
-                    user.ratingCount > 0
-                        ? '${user.rating.toStringAsFixed(1)} · ${user.ratingCount} reviews · ${user.tripCount} trips'
-                        : 'No reviews yet',
-                    style: HaiderText.small.copyWith(color: p.inkMuted),
+                ),
+                if (user.isVerified || user.isDriverVerified) ...[
+                  const SizedBox(width: HaiderSpacing.s4),
+                  Icon(
+                    Icons.verified_rounded,
+                    size: 20,
+                    color: p.primary,
+                    semanticLabel: user.isDriverVerified
+                        ? 'Verified driver'
+                        : 'Verified',
                   ),
                 ],
-              ),
+                if (isMine)
+                  TextButton(
+                    onPressed: () =>
+                        Navigator.pushNamed(context, '/edit-profile'),
+                    child: Text(
+                      user.isProfileComplete ? 'Edit profile' : 'Complete profile',
+                    ),
+                  ),
+              ],
             ),
+            if (user.city != null)
+              Text(
+                user.city!,
+                style: HaiderText.small.copyWith(color: p.inkMuted),
+              ),
+            if (!isAdmin && user.isDriverVerified)
+              Text(
+                'Verified driver${user.vehicleModel == null ? '' : ' · ${user.vehicleModel}'}',
+                style: HaiderText.small.copyWith(color: p.primary),
+              ),
+            if (!isAdmin)
+              Text(
+                user.ratingCount > 0
+                    ? '${user.rating.toStringAsFixed(1)} · ${user.ratingCount} reviews · ${user.tripCount} trips'
+                    : 'No reviews yet',
+                style: HaiderText.small.copyWith(color: p.inkMuted),
+              ),
+            if (!isMine) ...[
+              const SizedBox(height: HaiderSpacing.s8),
+              TextButton(
+                onPressed: () => Navigator.pushNamed(
+                  context,
+                  '/report',
+                  arguments: user.id,
+                ),
+                child: const Text('Report this user'),
+              ),
+            ],
           ],
         ),
-        if (user.bio != null && user.bio!.isNotEmpty) ...[
-          const SizedBox(height: HaiderSpacing.s16),
-          Text(user.bio!, style: HaiderText.body),
-        ],
-        if (!user.isProfileComplete && isMine) ...[
-          const SizedBox(height: HaiderSpacing.s16),
-          HaiderBadge(
-            label: 'Profile incomplete — add your name and photo',
-            kind: HaiderStatusKind.warning,
-            icon: Icons.warning_rounded,
-          ),
-        ],
-        const SizedBox(height: HaiderSpacing.s24),
-        if (isMine) ...[
-          HaiderButton(
-            label: user.isProfileComplete
-                ? 'Edit profile'
-                : 'Complete your profile',
-            onPressed: () => Navigator.pushNamed(context, '/edit-profile'),
-          ),
-          const SizedBox(height: HaiderSpacing.s8),
-          HaiderButton.secondary(
-            label: 'Settings',
-            onPressed: () => Navigator.pushNamed(context, '/settings'),
-          ),
-          const SizedBox(height: HaiderSpacing.s8),
-          HaiderButton.ghost(
-            label: 'Log out',
-            onPressed: () async {
-              await ref.read(authProvider.notifier).signOut();
-              if (context.mounted) {
-                Navigator.pushNamedAndRemoveUntil(
-                  context,
-                  '/login',
-                  (_) => false,
-                );
-              }
-            },
-          ),
-        ] else ...[
-          HaiderButton.secondary(
-            label: 'Report this user',
-            onPressed: () => Navigator.pushNamed(
-              context,
-              '/report',
-              arguments: user.id,
+        // Reviews live behind this button, not on the profile itself.
+        if (!isAdmin) ...[
+          const SizedBox(height: HaiderSpacing.s24),
+          Center(
+            child: HaiderButton.secondary(
+              label: user.ratingCount > 0
+                  ? 'Reviews · ${user.rating.toStringAsFixed(1)} (${user.ratingCount})'
+                  : 'Reviews',
+              icon: Icons.star_rounded,
+              expand: false,
+              onPressed: () => Navigator.pushNamed(
+                context,
+                '/reviews',
+                arguments: user.id,
+              ),
             ),
           ),
         ],
-        const SizedBox(height: HaiderSpacing.s24),
-        const Text('Reviews', style: HaiderText.section),
-        const SizedBox(height: HaiderSpacing.s8),
-        _ReviewsList(userId: user.id),
       ],
+    );
+  }
+}
+
+/// Upload/replace the profile photo straight from the profile screen.
+class _AvatarUploadButton extends ConsumerStatefulWidget {
+  const _AvatarUploadButton();
+
+  @override
+  ConsumerState<_AvatarUploadButton> createState() =>
+      _AvatarUploadButtonState();
+}
+
+class _AvatarUploadButtonState extends ConsumerState<_AvatarUploadButton> {
+  double? _progress;
+  String? _error;
+
+  Future<void> _pick() async {
+    try {
+      final picked = await ImagePicker().pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1024,
+        imageQuality: 85,
+      );
+      if (picked == null) return;
+      setState(() {
+        _progress = 0;
+        _error = null;
+      });
+      await ref.read(extrasRepoProvider).uploadAvatar(
+        picked.path,
+        onProgress: (progress) {
+          if (mounted) setState(() => _progress = progress);
+        },
+      );
+      // The new photo URL lives on the account, so re-read it.
+      await ref.read(authProvider.notifier).refresh();
+      if (mounted) {
+        HaiderToast.show(context, 'Photo updated',
+            kind: HaiderStatusKind.success);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error = e
+            .toString()
+            .replaceFirst('StateError: ', '')
+            .replaceFirst('ApiException: ', ''));
+      }
+    } finally {
+      if (mounted) setState(() => _progress = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.haider;
+    return Column(
+      children: [
+        UploadFillButton(
+          label: 'Update photo',
+          icon: Icons.photo_camera_rounded,
+          progress: _progress,
+          onPressed: _progress == null ? _pick : null,
+        ),
+        if (_error != null) ...[
+          const SizedBox(height: HaiderSpacing.s4),
+          Text(
+            _error!,
+            style: HaiderText.small.copyWith(
+              color: HaiderStatus.of(HaiderStatusKind.danger, p),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// Full reviews list for a user (opened from the profile's Reviews button).
+class ReviewsScreen extends ConsumerWidget {
+  const ReviewsScreen({super.key, required this.userId});
+
+  final String userId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Reviews')),
+      body: ListView(
+        padding: const EdgeInsets.all(HaiderSpacing.s16),
+        children: [_ReviewsList(userId: userId)],
+      ),
     );
   }
 }
@@ -176,8 +278,7 @@ class _ReviewsList extends ConsumerWidget {
         if (reviews.isEmpty) {
           return Text(
             'No reviews yet.',
-            style:
-                HaiderText.small.copyWith(color: context.haider.inkMuted),
+            style: HaiderText.small.copyWith(color: context.haider.inkMuted),
           );
         }
         return Column(
@@ -197,7 +298,7 @@ class _ReviewsList extends ConsumerWidget {
   }
 }
 
-/// Edit profile — also the mandatory setup step after OTP login.
+/// Edit profile — also the one-step setup after sign-up.
 /// Name + city are required; photo URL and bio are optional.
 /// Completing it unlocks Post Status and Request to Join immediately,
 /// with no app restart (providers re-read the user).
@@ -214,7 +315,6 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
   late final TextEditingController _name;
   late final TextEditingController _city;
   late final TextEditingController _bio;
-  late final TextEditingController _photo;
   String? _error;
   bool _saving = false;
 
@@ -227,7 +327,6 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
     );
     _city = TextEditingController(text: me?.city ?? '');
     _bio = TextEditingController(text: me?.bio ?? '');
-    _photo = TextEditingController(text: me?.photoUrl ?? '');
   }
 
   @override
@@ -235,7 +334,6 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
     _name.dispose();
     _city.dispose();
     _bio.dispose();
-    _photo.dispose();
     super.dispose();
   }
 
@@ -243,14 +341,10 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
     final me = ref.read(authProvider);
     if (me == null) return;
     final nameErr = validateDisplayName(_name.text);
-    // Photo is a required gating field: name + photo + phone-verified
-    // is what unlocks posting and requesting.
-    final photoErr = _photo.text.trim().isEmpty ? 'A photo is required.' : null;
-    final cityErr = _city.text.trim().isEmpty
-        ? null
-        : validateCity(_city.text);
-    if (nameErr != null || photoErr != null || cityErr != null) {
-      setState(() => _error = nameErr ?? photoErr ?? cityErr);
+    // Name + city are the gating fields; photo and bio are optional.
+    final cityErr = validateCity(_city.text);
+    if (nameErr != null || cityErr != null) {
+      setState(() => _error = nameErr ?? cityErr);
       return;
     }
     setState(() {
@@ -258,13 +352,13 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
       _saving = true;
     });
     try {
-      await ref.read(authProvider.notifier).updateProfile(
+      await ref
+          .read(authProvider.notifier)
+          .updateProfile(
             me.copyWith(
               name: _name.text.trim(),
               city: _city.text.trim(),
               bio: _bio.text.trim().isEmpty ? null : _bio.text.trim(),
-              photoUrl:
-                  _photo.text.trim().isEmpty ? null : _photo.text.trim(),
             ),
           );
       if (!mounted) return;
@@ -298,8 +392,8 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
           children: [
             if (widget.isSetup) ...[
               Text(
-                'One step before you ride. Your name, photo and verified '
-                'phone are how other travellers decide to trust you.',
+                'One step before you ride. Your name and city help other '
+                'travellers know who they are travelling with.',
                 style: HaiderText.body.copyWith(color: p.inkMuted),
               ),
               const SizedBox(height: HaiderSpacing.s24),
@@ -311,16 +405,9 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
             ),
             const SizedBox(height: HaiderSpacing.s16),
             HaiderTextField(
-              label: 'Home city (optional)',
+              label: 'Home city',
               hint: 'Lahore',
               controller: _city,
-            ),
-            const SizedBox(height: HaiderSpacing.s16),
-            HaiderTextField(
-              label: 'Photo URL',
-              hint: 'https://…',
-              controller: _photo,
-              helper: 'Required — other travellers decide by your photo.',
             ),
             const SizedBox(height: HaiderSpacing.s16),
             HaiderTextField(
@@ -398,7 +485,9 @@ class _RateReviewScreenState extends ConsumerState<RateReviewScreen> {
       _saving = true;
     });
     try {
-      await ref.read(rideRepoProvider).submitReview(
+      await ref
+          .read(rideRepoProvider)
+          .submitReview(
             Review(
               id: '',
               rideStatusId: widget.rideStatusId,
@@ -410,9 +499,12 @@ class _RateReviewScreenState extends ConsumerState<RateReviewScreen> {
             ),
           );
       if (!mounted) return;
-      Navigator.pop(context);
-      HaiderToast.show(context, 'Thanks — review submitted.',
-          kind: HaiderStatusKind.success);
+      Navigator.pop(context, true);
+      HaiderToast.show(
+        context,
+        'Thanks — review submitted.',
+        kind: HaiderStatusKind.success,
+      );
     } catch (e) {
       setState(() => _error = e.toString().replaceFirst('StateError: ', ''));
     } finally {
@@ -501,11 +593,26 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             title: Text('Push notifications', style: HaiderText.body),
             subtitle: Text(
               'New requests, acceptances and messages.',
-              style: HaiderText.small
-                  .copyWith(color: context.haider.inkMuted),
+              style: HaiderText.small.copyWith(color: context.haider.inkMuted),
             ),
             value: _push,
             onChanged: (v) => setState(() => _push = v),
+            contentPadding: EdgeInsets.zero,
+          ),
+          const SizedBox(height: HaiderSpacing.s24),
+          const Text('Appearance', style: HaiderText.section),
+          SwitchListTile(
+            title: Text('Light theme', style: HaiderText.body),
+            subtitle: Text(
+              'A bright paper theme for daylight. Off keeps the dark road theme.',
+              style: HaiderText.small.copyWith(color: context.haider.inkMuted),
+            ),
+            value: ref.watch(lightThemeProvider),
+            onChanged: (v) {
+              ref.read(lightThemeProvider.notifier).state = v;
+              // Saved so the choice survives a restart.
+              ref.read(sessionStoreProvider).saveLightTheme(v);
+            },
             contentPadding: EdgeInsets.zero,
           ),
           const SizedBox(height: HaiderSpacing.s24),
@@ -516,6 +623,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             onChanged: (v) => setState(() => _showCity = v),
             contentPadding: EdgeInsets.zero,
           ),
+          if (me != null && !me.isAdmin) ...[
+            const SizedBox(height: HaiderSpacing.s24),
+            const Text('Riding', style: HaiderText.section),
+            _SettingsLink(
+              icon: Icons.account_balance_wallet_rounded,
+              label: 'Wallet',
+              onTap: () => Navigator.pushNamed(context, '/wallet'),
+            ),
+            _SettingsLink(
+              icon: Icons.directions_car_rounded,
+              label: 'Driver centre',
+              onTap: () => Navigator.pushNamed(context, '/driver'),
+            ),
+            _SettingsLink(
+              icon: Icons.sos_rounded,
+              label: 'Safety & SOS',
+              onTap: () => Navigator.pushNamed(context, '/safety'),
+            ),
+          ],
           const SizedBox(height: HaiderSpacing.s24),
           const Text('Blocked users', style: HaiderText.section),
           const SizedBox(height: HaiderSpacing.s8),
@@ -530,14 +656,56 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   title: Text('CO-Ride'),
                   content: Text(
                     'Post a trip, find companions, travel together.\n'
-                    'Demo build — no real SMS is sent and no data leaves the device.',
+                    'Version 1.0 — carpool matching, fares, wallet, driver '
+                    'verification and safety tools.',
                   ),
                 ),
               );
             },
           ),
+          const SizedBox(height: HaiderSpacing.s24),
+          // Signing out lives here, not on the profile page.
+          HaiderButton.secondary(
+            label: 'Log out',
+            icon: Icons.logout_rounded,
+            onPressed: () async {
+              await ref.read(authProvider.notifier).signOut();
+              if (context.mounted) {
+                Navigator.pushNamedAndRemoveUntil(
+                  context,
+                  '/login',
+                  (_) => false,
+                );
+              }
+            },
+          ),
         ],
       ),
+    );
+  }
+}
+
+/// A settings row that opens another screen (squared icon + label).
+class _SettingsLink extends StatelessWidget {
+  const _SettingsLink({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.haider;
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: Icon(icon, color: p.primary),
+      title: Text(label, style: HaiderText.body),
+      trailing: Icon(Icons.chevron_right_rounded, color: p.inkMuted),
+      onTap: onTap,
     );
   }
 }
@@ -557,8 +725,7 @@ class _BlockedList extends ConsumerWidget {
         if (blocked.isEmpty) {
           return Text(
             'Nobody blocked. Blocked users can never see or request your statuses.',
-            style:
-                HaiderText.small.copyWith(color: context.haider.inkMuted),
+            style: HaiderText.small.copyWith(color: context.haider.inkMuted),
           );
         }
         return Column(
@@ -569,9 +736,7 @@ class _BlockedList extends ConsumerWidget {
                   icon: Icons.block_rounded,
                   trailing: TextButton(
                     onPressed: () async {
-                      await ref
-                          .read(rideRepoProvider)
-                          .unblockUser(meId!, id);
+                      await ref.read(rideRepoProvider).unblockUser(meId!, id);
                       bumpRefresh(ref);
                     },
                     child: const Text('Unblock'),
@@ -617,7 +782,9 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
       _saving = true;
     });
     try {
-      await ref.read(rideRepoProvider).reportUser(
+      await ref
+          .read(rideRepoProvider)
+          .reportUser(
             Report(
               id: '',
               reporterId: me.id,

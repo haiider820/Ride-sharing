@@ -1,0 +1,389 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CO-Ride — Share the road</title>
+  <meta name="description" content="CO-Ride is ride sharing for Pakistan: post a trip, find companions, agree the fare, and see each other live on the way." />
+  <meta name="theme-color" content="#0b0a1a" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=Instrument+Serif:ital@0;1&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="grain" aria-hidden="true"></div>
+
+  <header class="nav" id="nav">
+    <a class="brand" href="#top">
+      <span class="brand-mark" aria-hidden="true"></span>
+      CO-Ride
+    </a>
+  </header>
+
+  <main id="top">
+    <!-- Hero ------------------------------------------------------------ -->
+    <section class="hero">
+      <div class="hero-glow" aria-hidden="true"></div>
+      <p class="kicker reveal"><span class="dot" aria-hidden="true"></span>Ride sharing · Pakistan</p>
+      <h1 class="hero-title">
+        <span class="line"><span>Share the</span></span>
+        <span class="line"><span><em class="serif">road.</em> Not the meter.</span></span>
+      </h1>
+      <p class="lede reveal">
+        Post where you are going. Travellers heading the same way join you.
+        Everyone sees the same live map, the same fare, the same trail.
+        No meters, no mystery.
+      </p>
+      <div class="hero-actions reveal">
+        <a class="btn btn-primary" href="downloads/co-ride-arm64-v8a-20261214.apk" download>Get CO-Ride</a>
+      </div>
+
+      <div class="hero-stage reveal">
+        <div class="hero-word" aria-hidden="true">CO-RIDE</div>
+        <div class="phone phone-hero" id="heroPhone">
+          <div class="phone-notch" aria-hidden="true"></div>
+          <div class="screen screen-map" aria-label="Live map screen: two participants and their trails">
+            <div class="map-canvas">
+              <span class="road road-h" aria-hidden="true"></span>
+              <span class="road road-v" aria-hidden="true"></span>
+              <span class="road road-d" aria-hidden="true"></span>
+              <svg class="map-trails" viewBox="0 0 300 560" preserveAspectRatio="none" aria-hidden="true">
+                <path class="trail trail-blue" d="M70 470 C 90 420, 60 380, 95 330 S 150 250, 140 200" />
+                <path class="trail trail-orange" d="M225 400 C 205 360, 235 320, 200 280 S 160 220, 175 170" />
+              </svg>
+              <span class="pin pin-you" style="left:36%; top:66%"><span class="pin-label">You</span></span>
+              <span class="pin pin-other" style="left:55%; top:30%"><span class="pin-label">Sara Khan</span></span>
+            </div>
+            <div class="map-card">
+              <p class="map-card-title">Gulberg, Lahore → Faisalabad</p>
+              <p class="map-card-line"><span class="dot dot-orange" aria-hidden="true"></span>Sara Khan · live just now</p>
+              <p class="map-card-line"><span class="dot dot-blue" aria-hidden="true"></span>You · sharing live position</p>
+            </div>
+          </div>
+        </div>
+        <div class="hero-badge card-float-a" aria-hidden="true">
+          <b>Live trail</b><span>Both sides, same map</span>
+        </div>
+        <div class="hero-badge card-float-b" aria-hidden="true">
+          <b>Verified</b><span>Driver documents checked</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Ticker ---------------------------------------------------------- -->
+    <section class="ticker" aria-label="Recent routes">
+      <div class="ticker-track">
+        <span>Lahore → Islamabad</span><i aria-hidden="true">◆</i>
+        <span>Rawalpindi → Peshawar</span><i aria-hidden="true">◆</i>
+        <span>Karachi → Hyderabad</span><i aria-hidden="true">◆</i>
+        <span>Multan → Bahawalpur</span><i aria-hidden="true">◆</i>
+        <span>Quetta → Sibi</span><i aria-hidden="true">◆</i>
+        <span>Gujranwala → Sialkot</span><i aria-hidden="true">◆</i>
+        <span>Lahore → Islamabad</span><i aria-hidden="true">◆</i>
+        <span>Rawalpindi → Peshawar</span><i aria-hidden="true">◆</i>
+        <span>Karachi → Hyderabad</span><i aria-hidden="true">◆</i>
+        <span>Multan → Bahawalpur</span><i aria-hidden="true">◆</i>
+        <span>Quetta → Sibi</span><i aria-hidden="true">◆</i>
+        <span>Gujranwala → Sialkot</span><i aria-hidden="true">◆</i>
+      </div>
+    </section>
+
+    <!-- Frame scrubber --------------------------------------------------- -->
+    <section class="scrub" id="frames">
+      <div class="scrub-rail">
+        <ol class="frame-index" id="frameIndex" aria-label="Screens in this sequence">
+          <li class="on">
+            <span>01</span>
+            <div><b>Post the trip</b><small>From, To and the fare you set - one card.</small></div>
+          </li>
+          <li>
+            <span>02</span>
+            <div><b>Requests arrive</b><small>Several people can ask; you accept who you want.</small></div>
+          </li>
+          <li>
+            <span>03</span>
+            <div><b>Accept &amp; chat</b><small>Chat opens only after you accept.</small></div>
+          </li>
+          <li>
+            <span>04</span>
+            <div><b>Live trail</b><small>Both phones share the real path on the map.</small></div>
+          </li>
+          <li>
+            <span>05</span>
+            <div><b>Fare agreed</b><small>The companion pays from their own app.</small></div>
+          </li>
+          <li>
+            <span>06</span>
+            <div><b>Rate the ride</b><small>Once each, after the trip.</small></div>
+          </li>
+        </ol>
+        <div class="rail-art" aria-hidden="true">
+          <svg viewBox="0 0 320 120" preserveAspectRatio="none">
+            <path class="rail-road" d="M10 100 C 80 92, 90 44, 160 44 S 260 30, 310 12" />
+            <circle class="rail-dot" cx="10" cy="100" r="5" />
+            <circle class="rail-dot rail-dot-end" cx="310" cy="12" r="5" />
+          </svg>
+          <ul class="rail-facts">
+            <li>The driver sets the fare</li>
+            <li>Driver documents are checked</li>
+            <li>SOS reaches the console</li>
+          </ul>
+        </div>
+      </div>
+      <div class="scrub-stage reveal">
+        <div class="phone phone-scrub">
+          <div class="phone-notch" aria-hidden="true"></div>
+          <div class="screen-stack" id="screenStack">
+            <!-- 01 · feed -->
+            <div class="screen frame on">
+              <div class="app-bar"><span class="app-logo">CO-Ride</span><span class="app-ico" aria-hidden="true">⌕</span></div>
+              <div class="app-body">
+                <p class="app-h">Live statuses near you</p>
+                <div class="ride-card">
+                  <div class="ride-top"><span class="pill pill-orange">Ride Share</span><span class="pill">1 spot left</span></div>
+                  <div class="ride-user"><span class="avatar">SK</span><div><b>Sara Khan</b><small class="ok">Verified driver ✓</small></div></div>
+                  <p class="ride-route">Gulberg, Lahore <span>→</span> Faisalabad</p>
+                  <div class="ride-meta"><span>Today, 1:29 PM</span><span>Honda City</span><b>Rs 2500</b></div>
+                </div>
+                <div class="ride-card">
+                  <div class="ride-top"><span class="pill pill-orange">Ride Share</span><span class="pill">2 spots left</span></div>
+                  <div class="ride-user"><span class="avatar avatar-alt">AK</span><div><b>Ayesha Khan</b><small>New traveller</small></div></div>
+                  <p class="ride-route">Islamabad <span>→</span> Peshawar</p>
+                  <div class="ride-meta"><span>Tomorrow, 9:00 AM</span><span>Corolla</span><b>Rs 1800</b></div>
+                </div>
+                <div class="ride-card">
+                  <div class="ride-top"><span class="pill pill-orange">Ride Share</span><span class="pill">1 spot left</span></div>
+                  <div class="ride-user"><span class="avatar avatar-alt2">HM</span><div><b>Hammad</b><small class="ok">Verified driver ✓</small></div></div>
+                  <p class="ride-route">Wah Cantt <span>→</span> Islamabad</p>
+                  <div class="ride-meta"><span>Today, 6:10 PM</span><span>Civic</span><b>Rs 500</b></div>
+                </div>
+              </div>
+              <div class="app-nav" aria-hidden="true"><span class="on">Home</span><span>Rides</span><span>Requests</span><span>Chats</span><span>Profile</span></div>
+            </div>
+
+            <!-- 02 · post form -->
+            <div class="screen frame">
+              <div class="app-bar"><span class="app-back" aria-hidden="true">‹</span><span class="app-logo">Post a status</span></div>
+              <div class="app-body">
+                <p class="field-label">From (area or landmark)</p>
+                <div class="field">Gulberg, Lahore</div>
+                <p class="field-hint">General area only — never your exact home address.</p>
+                <p class="field-label">To (destination city)</p>
+                <div class="field">Faisalabad</div>
+                <div class="map-preview" aria-hidden="true">
+                  <svg viewBox="0 0 260 90" preserveAspectRatio="none">
+                    <path class="preview-route" d="M16 70 C 70 60, 80 30, 130 40 S 210 55, 244 22" />
+                  </svg>
+                  <span class="preview-pin pin-a"></span>
+                  <span class="preview-pin pin-b"></span>
+                  <span class="preview-cap">Map preview · tap to adjust</span>
+                </div>
+                <div class="chip-row"><span class="chip on">1</span><span class="chip">2</span><span class="chip">3</span><span class="chip">4</span></div>
+                <div class="verified-row"><span class="tick">✓</span><div><b>Verified driver</b><small>Honda City attached automatically</small></div></div>
+                <div class="app-btn">Post status</div>
+              </div>
+            </div>
+
+            <!-- 03 · incoming request -->
+            <div class="screen frame">
+              <div class="app-bar"><span class="app-logo">Requests</span></div>
+              <div class="app-tabs" aria-hidden="true"><span class="on">Active</span><span>History</span></div>
+              <div class="app-body">
+                <div class="req-card">
+                  <div class="ride-user"><span class="avatar avatar-alt">BA</span><div><b>Bilal Ahmed</b><small>1 min ago</small></div><span class="mini-badge">Request to join</span></div>
+                  <p class="req-msg">“Salam, going to Faisalabad too. Can I join?”</p>
+                  <div class="req-fare"><span>Offer</span><b>Rs 2200</b><span class="req-est">estimate Rs 4650</span></div>
+                  <div class="req-actions"><span class="app-btn app-btn-ghost">Decline</span><span class="app-btn">Accept</span></div>
+                </div>
+                <div class="req-card req-card-dim">
+                  <div class="ride-user"><span class="avatar avatar-alt2">HM</span><div><b>Hammad</b><small>12 min ago</small></div></div>
+                  <p class="req-msg">“Package: documents envelope, 0.4 kg.”</p>
+                </div>
+              </div>
+            </div>
+
+            <!-- 04 · chat -->
+            <div class="screen frame">
+              <div class="app-bar"><span class="app-back" aria-hidden="true">‹</span><span class="app-logo">Bilal Ahmed</span><span class="map-chip" aria-hidden="true">Map</span></div>
+              <div class="chat-body">
+                <p class="chat-day">Today</p>
+                <div class="bubble bubble-in">Salam! I'll be at the Gulberg pickup at 2:10.</div>
+                <div class="bubble bubble-out">Perfect. Silver Honda City, plate LE-4021.</div>
+                <div class="bubble bubble-in">Got it. Sharing my location so you can see me.</div>
+                <div class="bubble bubble-out bubble-share"><span class="dot dot-blue" aria-hidden="true"></span>Live location shared</div>
+                <div class="bubble bubble-in">I can see you on the map. 3 minutes away.</div>
+              </div>
+              <div class="chat-input" aria-hidden="true">Message…<span class="send">→</span></div>
+            </div>
+
+            <!-- 05 · fare / agreed -->
+            <div class="screen frame">
+              <div class="app-bar"><span class="app-back" aria-hidden="true">‹</span><span class="app-logo">Trip status</span></div>
+              <div class="app-body">
+                <div class="status-pill"><span class="dot dot-green" aria-hidden="true"></span>Status: Matched</div>
+                <div class="poster-row"><span class="avatar">SK</span><div><b>Sara Khan</b><small class="ok">Verified driver ✓</small></div><span class="share-btn" aria-hidden="true">↗</span></div>
+                <div class="fare-card">
+                  <p class="fare-title">Asking fare <b>Rs 2500</b></p>
+                  <p class="fare-sub">130.0 km · car · estimate Rs 4650</p>
+                  <div class="fare-bar" aria-hidden="true"><span></span></div>
+                  <p class="fare-agreed">Agreed with Bilal · Rs 2200 + Rs 300 tip</p>
+                </div>
+                <div class="btn-row">
+                  <span class="app-btn app-btn-ghost">Fare estimate</span>
+                  <span class="app-btn app-btn-danger">Emergency SOS</span>
+                </div>
+                <div class="app-btn app-btn-ghost">Live map</div>
+              </div>
+            </div>
+
+            <!-- 06 · rate -->
+            <div class="screen frame">
+              <div class="app-bar"><span class="app-back" aria-hidden="true">‹</span><span class="app-logo">Rate your trip</span></div>
+              <div class="app-body">
+                <p class="rate-title">How was the trip?</p>
+                <div class="stars" aria-hidden="true"><span>★</span><span>★</span><span>★</span><span>★</span><span class="dim">★</span></div>
+                <p class="field-label">Comment (optional)</p>
+                <div class="field field-tall">On time, easy to talk to.</div>
+                <div class="review-note"><span class="avatar">SK</span><p>Your review helps other travellers pick the right companion.</p></div>
+                <div class="app-btn">Submit rating</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Features --------------------------------------------------------- -->
+    <section class="features" id="app">
+      <p class="eyebrow reveal">What it does</p>
+      <h2 class="reveal">Built for the seat next to you.</h2>
+      <div class="feature-grid" data-stagger>
+        <article class="feature feature-lg spotlight reveal">
+          <div class="feature-top">
+            <span class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M4 20 9 4M20 20 15 4M12 5v2M12 11v2M12 17v2"/></svg>
+            </span>
+            <span class="feature-num">01</span>
+          </div>
+          <h3>Post, don't negotiate with a meter</h3>
+          <p>The driver sets the fare. Companions see it up front and can offer their own. The number on the card is the number you pay.</p>
+          <div class="bento-visual" aria-hidden="true">
+            <div class="bento-map">
+              <span class="road road-h"></span>
+              <span class="road road-v"></span>
+              <svg viewBox="0 0 300 150" preserveAspectRatio="none">
+                <path class="trail trail-orange" d="M30 120 C 80 110, 70 70, 120 70 S 200 100, 240 45" />
+                <path class="trail trail-blue" d="M60 140 C 110 120, 120 90, 160 92 S 230 60, 270 70" />
+              </svg>
+              <span class="pin pin-other" style="left:66%; top:18%"><span class="pin-label">Sara</span></span>
+              <span class="pin pin-you" style="left:30%; top:66%"><span class="pin-label">Bilal</span></span>
+            </div>
+            <div class="bento-fare">
+              <span>Asking fare</span><b>Rs 2500</b>
+              <span class="bento-offer">Bilal offered Rs 2200</span>
+            </div>
+          </div>
+        </article>
+        <article class="feature spotlight reveal">
+          <div class="feature-top">
+            <span class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M12 3 19 6v5c0 4.6-3 7.6-7 9-4-1.4-7-4.4-7-9V6l7-3Z"/><path d="m9 12 2 2 4-4"/></svg>
+            </span>
+            <span class="feature-num">02</span>
+          </div>
+          <h3>Verified at the wheel</h3>
+          <p>Driver documents are checked by the safety team. Verified drivers carry a tick, and their vehicle is attached to every status they post.</p>
+        </article>
+        <article class="feature spotlight reveal">
+          <div class="feature-top">
+            <span class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2Z"/><path d="M9 4v14M15 6v14"/></svg>
+            </span>
+            <span class="feature-num">03</span>
+          </div>
+          <h3>See each other, live</h3>
+          <p>Both sides share their position while the ride is active, with the actual path travelled drawn on the map.</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- Safety ----------------------------------------------------------- -->
+    <section class="safety" id="safety">
+      <div class="safety-inner">
+        <div class="safety-copy reveal">
+          <p class="eyebrow">Safety is a feature, not a page</p>
+          <h2>Someone always knows where you are.</h2>
+          <p class="lede">SOS raises an alert to the admin console with your location. Reports and blocks act immediately. Positions are dropped the moment a ride ends.</p>
+          <div class="safety-stats" data-stagger>
+            <div><b>SOS</b><span>One tap, help alerted</span></div>
+            <div><b>Live</b><span>Trail on both phones</span></div>
+            <div><b>Block</b><span>Instant, both ways</span></div>
+          </div>
+        </div>
+        <div class="safety-panel reveal" aria-hidden="true">
+          <div class="sos-line"><span class="dot dot-red"></span>Emergency SOS<span class="sos-time">now</span></div>
+          <div class="sos-line sos-dim"><span class="dot dot-amber"></span>Report · harassment<span class="sos-time">2m</span></div>
+          <div class="sos-line sos-dim"><span class="dot dot-green"></span>Driver verified · Honda City<span class="sos-time">1h</span></div>
+          <div class="sos-line sos-dim"><span class="dot dot-blue"></span>Live position shared<span class="sos-time">live</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Admin console ---------------------------------------------------- -->
+    <section class="admin-band" id="admin">
+      <div class="admin-copy reveal">
+        <p class="eyebrow">The control room</p>
+        <h2>The web console behind the app.</h2>
+        <p class="lede">Users, drivers and their documents, rides, reports, SOS alerts, payments and fare rules. One console, admin-only, every action re-checked before it runs.</p>
+        <ul class="admin-list" data-stagger>
+          <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>Approve drivers after reviewing their ID and licence</li>
+          <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>Cancel rides, resolve SOS, suspend accounts, adjust wallets</li>
+          <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>Edit the fare rule that the app computes with</li>
+        </ul>
+      </div>
+      <div class="browser reveal" aria-label="Admin console preview">
+        <div class="browser-bar"><span class="b-dot"></span><span class="b-dot"></span><span class="b-dot"></span><span class="b-url">CO-Ride Admin</span></div>
+        <div class="browser-body">
+          <aside class="admin-side" aria-hidden="true">
+            <p class="admin-logo">CO-Ride Admin</p>
+            <span class="on">Overview</span><span>Users</span><span>Drivers</span><span>Rides</span><span>Reports</span><span>SOS</span><span>Fares</span><span>Payments</span>
+          </aside>
+          <div class="admin-main">
+            <div class="admin-stats">
+              <div class="admin-stat"><small>Users</small><b>3</b></div>
+              <div class="admin-stat"><small>Drivers</small><b>1</b></div>
+              <div class="admin-stat"><small>Pending drivers</small><b>0</b></div>
+              <div class="admin-stat"><small>Open SOS</small><b class="ok">0</b></div>
+            </div>
+            <div class="admin-table">
+              <div class="admin-tr admin-th"><span>Driver</span><span>Vehicle</span><span>Status</span></div>
+              <div class="admin-tr"><span>Hammad<br /><small>hn2082968@gmail.com</small></span><span>Civic · car</span><span class="badge good">Verified</span></div>
+              <div class="admin-tr"><span>Sara Khan<br /><small>sara@co-ride.pk</small></span><span>Honda City · car</span><span class="badge warn">Pending</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- CTA -------------------------------------------------------------- -->
+    <section class="cta" id="get">
+      <div class="cta-glow" aria-hidden="true"></div>
+      <p class="eyebrow reveal">Ready when you are</p>
+      <h2 class="reveal">Your next seat is three taps away.</h2>
+      <p class="lede reveal">CO-Ride runs on Android today. Sign in, post a trip, and watch the requests come to you.</p>
+      <div class="hero-actions reveal">
+        <a class="btn btn-primary" href="downloads/co-ride-arm64-v8a-20261214.apk" download>Get CO-Ride</a>
+      </div>
+      <p class="download-note reveal">Android APK · arm64-v8a · 27 MB · direct download</p>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span class="brand"><span class="brand-mark" aria-hidden="true"></span>CO-Ride</span>
+    <span>Share the road. © <span id="year">2026</span> CO-Ride · Pakistan</span>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

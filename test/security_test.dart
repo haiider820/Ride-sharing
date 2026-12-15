@@ -10,20 +10,6 @@ void main() {
     });
   });
 
-  group('OTP cooldown', () {
-    test('blocks resend for 60 s, then allows it', () {
-      final cooldown = OtpCooldown();
-      expect(cooldown.canResend, isTrue);
-      cooldown.markSent();
-      expect(cooldown.canResend, isFalse);
-      expect(cooldown.remaining.inSeconds, greaterThan(0));
-      cooldown.markSentAt(
-        DateTime.now().subtract(const Duration(seconds: 61)),
-      );
-      expect(cooldown.canResend, isTrue);
-    });
-  });
-
   group('rate limiter', () {
     test('allows N actions per window, then blocks', () {
       final limiter = RateLimiter(

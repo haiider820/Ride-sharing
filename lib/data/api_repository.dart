@@ -5,9 +5,16 @@ import 'api_mappers.dart';
 import 'repositories.dart';
 import 'session_store.dart';
 
-/// API-backed repositories: the real path. They talk to the FastAPI
-/// backend (see backend/) and implement the same interfaces as the demo
+/// API-backed repositories: the real path. They talk to the CO-Ride
+/// PHP API (see php/) and implement the same interfaces as the demo
 /// repositories, so no screen changes when switching backends.
+
+/// Maps the API's `ride_state` string onto the app enum.
+RideStatusState _rideState(Object? value) =>
+    RideStatusState.values.firstWhere(
+      (s) => s.name == value,
+      orElse: () => RideStatusState.active,
+    );
 
 class ApiAuthRepository implements AuthRepository {
   ApiAuthRepository(this.client, this.session);
@@ -16,26 +23,47 @@ class ApiAuthRepository implements AuthRepository {
   final SessionStore session;
 
   @override
-  Future<void> sendOtp(String phone) async {
-    final normalised = normalisePkPhone(phone);
-    if (normalised == null) {
-      throw StateError('Enter a valid Pakistani mobile number.');
-    }
-    await client.post('/auth/request-otp', body: {'phone': normalised}, auth: false);
+  Future<AppUser> signIn({
+    required String email,
+    required String password,
+  }) async {
+    final emailErr = validateEmail(email);
+    if (emailErr != null) throw StateError(emailErr);
+    final data = await client.post(
+      '/auth/login.php',
+      body: {'email': normaliseEmail(email), 'password': password},
+      auth: false,
+    ) as Map<String, dynamic>;
+    await _persist(data);
+    return userFromJson(data['user'] as Map<String, dynamic>);
   }
 
   @override
-  Future<AppUser> verifyOtp(String phone, String code) async {
-    final normalised = normalisePkPhone(phone);
-    if (normalised == null) {
-      throw StateError('Enter a valid Pakistani mobile number.');
-    }
-    if (!isValidOtp(code)) throw StateError('Enter the 6-digit code.');
+  Future<AppUser> signUp({
+    required String name,
+    required String email,
+    required String password,
+  }) async {
+    final nameErr = validateDisplayName(name);
+    if (nameErr != null) throw StateError(nameErr);
+    final emailErr = validateEmail(email);
+    if (emailErr != null) throw StateError(emailErr);
+    final passwordErr = validatePassword(password);
+    if (passwordErr != null) throw StateError(passwordErr);
     final data = await client.post(
-      '/auth/verify-otp',
-      body: {'phone': normalised, 'code': code},
+      '/auth/signup.php',
+      body: {
+        'name': name.trim(),
+        'email': normaliseEmail(email),
+        'password': password,
+      },
       auth: false,
     ) as Map<String, dynamic>;
+    await _persist(data);
+    return userFromJson(data['user'] as Map<String, dynamic>);
+  }
+
+  Future<void> _persist(Map<String, dynamic> data) async {
     await session.saveApiTokens(
       accessToken: data['access_token'] as String,
       refreshToken: data['refresh_token'] as String,
@@ -45,7 +73,6 @@ class ApiAuthRepository implements AuthRepository {
       userId: user.id,
       token: data['access_token'] as String,
     );
-    return user;
   }
 
   @override
@@ -53,9 +80,11 @@ class ApiAuthRepository implements AuthRepository {
     final token = await session.readAccessToken();
     if (token == null) return null;
     try {
-      final data = await client.get('/auth/me');
+      final data = await client.get('/auth/me.php');
       return userFromJson(data as Map<String, dynamic>);
-    } on ApiException {
+    } catch (_) {
+      // Unreachable server, rejected certificate or bad token: treat as
+      // signed out instead of blocking the splash forever.
       return null;
     }
   }
@@ -65,7 +94,7 @@ class ApiAuthRepository implements AuthRepository {
 
   @override
   Future<AppUser> updateProfile(AppUser user) async {
-    final data = await client.patch('/auth/me/profile', body: {
+    final data = await client.patch('/auth/profile.php', body: {
       'name': user.name,
       'photo_url': user.photoUrl,
       'city': user.city,
@@ -99,7 +128,7 @@ class ApiRideRepository implements RideRepository {
     if (from != null) query['date_from'] = from.toIso8601String();
     if (to != null) query['date_to'] = to.toIso8601String();
     if (packageOkOnly) query['package_ok_only'] = 'true';
-    final data = await client.get('/feed', query: query) as List;
+    final data = await client.get('/statuses/list.php', query: query) as List;
     return data
         .map((e) => statusFromJson(e as Map<String, dynamic>).status)
         .toList();
@@ -108,7 +137,7 @@ class ApiRideRepository implements RideRepository {
   @override
   Future<RideStatus?> getStatus(String id) async {
     try {
-      final data = await client.get('/statuses/$id');
+      final data = await client.get('/statuses/get.php?id=$id');
       return statusFromJson(data as Map<String, dynamic>).status;
     } on ApiException catch (e) {
       if (e.statusCode == 404) return null;
@@ -117,21 +146,35 @@ class ApiRideRepository implements RideRepository {
   }
 
   @override
+  Future<List<RideStatus>> myStatuses(String userId) async {
+    final data = await client.get('/statuses/mine.php') as List;
+    return data
+        .map((e) => statusFromJson(e as Map<String, dynamic>).status)
+        .toList();
+  }
+
+  @override
   Future<RideStatus> postStatus(RideStatus draft) async {
-    final data = await client.post('/statuses', body: statusToJson(draft));
+    final data = await client.post('/statuses/create.php', body: statusToJson(draft));
     return statusFromJson(data as Map<String, dynamic>).status;
   }
 
   @override
   Future<RideStatus> updateStatus(RideStatus status) async {
     final data =
-        await client.patch('/statuses/${status.id}', body: statusToJson(status));
+        await client.patch('/statuses/update.php?id=${status.id}', body: statusToJson(status));
     return statusFromJson(data as Map<String, dynamic>).status;
   }
 
   @override
   Future<void> cancelStatus(String id, String userId) async {
-    await client.delete('/statuses/$id');
+    await client.delete('/statuses/cancel.php?id=$id');
+  }
+
+  @override
+  Future<RideStatus> completeStatus(String id, String userId) async {
+    final data = await client.post('/statuses/complete.php?id=$id');
+    return statusFromJson(data as Map<String, dynamic>).status;
   }
 
   @override
@@ -144,25 +187,30 @@ class ApiRideRepository implements RideRepository {
     PackageSize? packageSize,
     double? packageWeightKg,
     String? dropOffContact,
+    double? offerFare,
   }) async {
     final data = await client.post(
-      '/statuses/$rideStatusId/requests',
-      body: requestToJson(
-        message: message,
-        requestType: requestType,
-        packageDescription: packageDescription,
-        packageSize: packageSize,
-        packageWeightKg: packageWeightKg,
-        dropOffContact: dropOffContact,
-        contentsDeclared: requestType == RequestType.package,
-      ),
+      '/requests/create.php',
+      body: {
+        'ride_status_id': rideStatusId,
+        ...requestToJson(
+          message: message,
+          requestType: requestType,
+          packageDescription: packageDescription,
+          packageSize: packageSize,
+          packageWeightKg: packageWeightKg,
+          dropOffContact: dropOffContact,
+          offerFare: offerFare,
+          contentsDeclared: requestType == RequestType.package,
+        ),
+      },
     );
     return requestFromJson(data as Map<String, dynamic>).request;
   }
 
   @override
   Future<List<RideRequest>> incomingRequests(String userId) async {
-    final data = await client.get('/requests/incoming') as List;
+    final data = await client.get('/requests/incoming.php') as List;
     return data
         .map((e) => requestFromJson(e as Map<String, dynamic>).request)
         .toList();
@@ -170,7 +218,7 @@ class ApiRideRepository implements RideRepository {
 
   @override
   Future<List<RideRequest>> sentRequests(String userId) async {
-    final data = await client.get('/requests/sent') as List;
+    final data = await client.get('/requests/mine.php') as List;
     return data
         .map((e) => requestFromJson(e as Map<String, dynamic>).request)
         .toList();
@@ -183,15 +231,33 @@ class ApiRideRepository implements RideRepository {
     required bool accept,
   }) async {
     final data = await client.post(
-      '/requests/$requestId/${accept ? 'accept' : 'decline'}',
+      '/requests/${accept ? 'accept' : 'decline'}.php?id=$requestId',
     );
+    return requestFromJson(data as Map<String, dynamic>).request;
+  }
+
+  @override
+  Future<RideRequest> cancelRequest({
+    required String requestId,
+    required String reason,
+  }) async {
+    final data = await client.post(
+      '/requests/cancel.php?id=$requestId',
+      body: {'reason': reason},
+    );
+    return requestFromJson(data as Map<String, dynamic>).request;
+  }
+
+  @override
+  Future<RideRequest> removeCompanion(String requestId) async {
+    final data = await client.post('/requests/remove.php?id=$requestId');
     return requestFromJson(data as Map<String, dynamic>).request;
   }
 
   @override
   Future<AppUser?> getUser(String id) async {
     try {
-      final data = await client.get('/users/$id');
+      final data = await client.get('/users/get.php?id=$id');
       return userFromJson(data as Map<String, dynamic>);
     } on ApiException catch (e) {
       if (e.statusCode == 404) return null;
@@ -211,7 +277,7 @@ class ApiRideRepository implements RideRepository {
 
   @override
   Future<Review> submitReview(Review review) async {
-    final data = await client.post('/reviews', body: {
+    final data = await client.post('/reviews/create.php', body: {
       'ride_status_id': review.rideStatusId,
       'to_user_id': review.toUserId,
       'rating': review.rating,
@@ -222,7 +288,7 @@ class ApiRideRepository implements RideRepository {
 
   @override
   Future<List<Review>> reviewsForUser(String userId) async {
-    final data = await client.get('/users/$userId/reviews') as List;
+    final data = await client.get('/users/reviews.php?id=$userId') as List;
     return data
         .map((e) => reviewFromJson(e as Map<String, dynamic>))
         .toList();
@@ -230,7 +296,7 @@ class ApiRideRepository implements RideRepository {
 
   @override
   Future<void> reportUser(Report report) async {
-    await client.post('/reports', body: {
+    await client.post('/reports/create.php', body: {
       'reported_user_id': report.reportedUserId,
       'ride_status_id': report.rideStatusId,
       'reason': report.reason.name,
@@ -241,17 +307,17 @@ class ApiRideRepository implements RideRepository {
 
   @override
   Future<void> blockUser(String blockerId, String blockedId) async {
-    await client.post('/blocks', body: {'blocked_id': blockedId});
+    await client.post('/blocks/create.php', body: {'blocked_id': blockedId});
   }
 
   @override
   Future<void> unblockUser(String blockerId, String blockedId) async {
-    await client.delete('/blocks/$blockedId');
+    await client.delete('/blocks/delete.php?blocked_id=$blockedId');
   }
 
   @override
   Future<Set<String>> blockedBy(String userId) async {
-    final data = await client.get('/me/blocked') as List;
+    final data = await client.get('/blocks/list.php') as List;
     return data.map((e) => e.toString()).toSet();
   }
 
@@ -278,7 +344,7 @@ class ApiChatRepository implements ChatRepository {
 
   @override
   Future<List<ChatThread>> threadsForUser(String userId) async {
-    final data = await client.get('/chats') as List;
+    final data = await client.get('/chats/list.php') as List;
     final threads = <ChatThread>[];
     for (final item in data) {
       final chat = item as Map<String, dynamic>;
@@ -290,13 +356,15 @@ class ApiChatRepository implements ChatRepository {
             .map((e) => e.toString())
             .toList(),
         messages: messages,
+        unreadCount: chat['unread_count'] as int? ?? 0,
+        rideState: _rideState(chat['ride_state']),
       ));
     }
     return threads;
   }
 
   Future<List<ChatMessage>> _messages(String chatId) async {
-    final data = await client.get('/chats/$chatId/messages') as List;
+    final data = await client.get('/chats/messages.php?chat_id=$chatId') as List;
     return data
         .map((e) => messageFromJson(e as Map<String, dynamic>))
         .toList();
@@ -308,9 +376,9 @@ class ApiChatRepository implements ChatRepository {
     required String senderId,
     required String text,
   }) async {
-    await client.post('/chats/$threadId/messages', body: {'text': text});
+    await client.post('/chats/send.php', body: {'chat_id': threadId, 'text': text});
     final messages = await _messages(threadId);
-    final chat = await client.get('/chats/$threadId') as Map<String, dynamic>;
+    final chat = await client.get('/chats/get.php?id=$threadId') as Map<String, dynamic>;
     return ChatThread(
       id: threadId,
       rideStatusId: chat['ride_status_id'] as String,
@@ -318,6 +386,18 @@ class ApiChatRepository implements ChatRepository {
           .map((e) => e.toString())
           .toList(),
       messages: messages,
+      rideState: _rideState(chat['ride_state']),
     );
+  }
+
+  @override
+  Future<int> unreadCount(String userId) async {
+    final data = await client.get('/chats/unread.php') as Map<String, dynamic>;
+    return data['unread'] as int? ?? 0;
+  }
+
+  @override
+  Future<void> markRead(String threadId, String userId) async {
+    await client.post('/chats/read.php', body: {'chat_id': threadId});
   }
 }

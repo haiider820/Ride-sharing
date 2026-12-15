@@ -82,14 +82,13 @@ A ride can carry a person, a package, or both.
 
 ## 1a. Additions (2026-12-07, Haider)
 
-**Profile gating.** OTP login → profile setup (name, photo, phone
-verified) is mandatory before Post Status and Request to Join unlock. The
+**Profile gating.** Sign in → profile setup (name + city) is mandatory
+before Post Status and Request to Join unlock. The
 feed stays visible before that as a read-only preview (demo/seeded
 statuses). Locked buttons redirect to the "Complete your profile" screen;
 completing the profile unlocks both immediately, no restart. Enforced in
-the repository, in the UI, AND on the FastAPI server (POST /statuses and
-POST /requests rejected with 403 when the profile is incomplete), covered
-by tests.
+the repository, in the UI, AND on the PHP API (status and request creation
+rejected with 403 when the profile is incomplete), covered by tests.
 
 **Ride Share badge.** Every status card carries a "Ride Share" chip at
 top (icon + text, no emoji). `RideStatus.postType` (currently `rideShare`)
@@ -109,10 +108,10 @@ a person's pickup point. Rules (contents declaration — no cash, valuables
 or illegal items — weight limits, fragile handling, liability) are in
 SECURITY.md.
 
-**Backend.** FastAPI (Python) + MySQL. Firebase is ONLY for push
-notifications (FCM) — no Firestore, no Firebase Auth, no Firebase
-Storage. See backend/README.md; the app talks to it via
-`--dart-define API_BASE_URL` (demo backend when unset).
+**Backend.** Plain PHP + MySQL (no framework, no Composer): a JSON API for
+the app and a server-rendered admin web app, in `php/`. See
+php/README.md; the app talks to it via `--dart-define API_BASE_URL`
+(demo backend when unset). Maps are OpenStreetMap-based.
 
 ## 2. Personality (3 words)
 

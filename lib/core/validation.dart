@@ -3,19 +3,26 @@
 // rendered as plain text only (no HTML/script execution anywhere in the
 // app) and length-capped so a pasted payload cannot flood the feed.
 
-// Pakistani mobile numbers: 03XX-XXXXXXX (11 digits, starts 03) or
-// +92 3XX XXXXXXX. Returns the normalised 11-digit form, or null.
-String? normalisePkPhone(String raw) {
-  final digits = raw.replaceAll(RegExp(r'[^0-9]'), '');
-  if (digits.length == 11 && digits.startsWith('03')) return digits;
-  if (digits.length == 12 && digits.startsWith('92')) {
-    final local = '0${digits.substring(2)}';
-    if (local.startsWith('03')) return local;
+/// Emails are normalised to lower case and validated before use.
+String normaliseEmail(String raw) => raw.trim().toLowerCase();
+
+String? validateEmail(String raw) {
+  final v = normaliseEmail(raw);
+  if (v.isEmpty) return 'Email is required.';
+  if (v.length < 5 || v.length > 200) return 'Enter a valid email address.';
+  if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(v)) {
+    return 'Enter a valid email address.';
   }
   return null;
 }
 
-bool isValidPkPhone(String raw) => normalisePkPhone(raw) != null;
+/// Passwords are 8–128 characters. They are never trimmed: whitespace is
+/// a valid part of a password.
+String? validatePassword(String raw) {
+  if (raw.length < 8) return 'Password must be at least 8 characters.';
+  if (raw.length > 128) return 'Password must be 128 characters or fewer.';
+  return null;
+}
 
 /// A departure must be in the future, and at most 30 days out
 /// (statuses are for real upcoming trips, not far-future placeholders).
@@ -88,9 +95,6 @@ String? validateDisplayName(String value) {
   }
   return null;
 }
-
-/// OTP: exactly 6 digits.
-bool isValidOtp(String code) => RegExp(r'^\d{6}$').hasMatch(code.trim());
 
 String? validateCity(String value) {
   final v = value.trim();

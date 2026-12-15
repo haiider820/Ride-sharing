@@ -1,8 +1,12 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:haider_ui/haider_ui.dart';
 
 import '../core/security.dart';
 import '../models/models.dart';
+import '../providers.dart';
+import 'user_photo.dart';
 
 String formatDeparture(DateTime dt) {
   final now = DateTime.now();
@@ -28,8 +32,8 @@ String timeAgo(DateTime dt) {
   return '${diff.inDays} d ago';
 }
 
-/// Initials avatar — no photo URLs are fetched from the network in the
-/// demo build; a real photo (if the user sets one) renders inside it.
+/// Avatar for a user: their uploaded photo when available, initials
+/// otherwise. Photos are fetched only for paths uploaded to our own API.
 class UserAvatar extends StatelessWidget {
   const UserAvatar({super.key, required this.user, this.size = 40});
 
@@ -46,6 +50,31 @@ class UserAvatar extends StatelessWidget {
         .take(2)
         .map((w) => w[0].toUpperCase())
         .join();
+    final initialsFace = Text(
+      initials.isEmpty ? '?' : initials,
+      style: HaiderText.section.copyWith(color: p.primary),
+    );
+
+    Widget face = initialsFace;
+    final photo = user.photoUrl ?? '';
+    if (photo.startsWith('/photos/') && apiBaseUrl.isNotEmpty) {
+      face = FutureBuilder<Uint8List?>(
+        future: loadUserPhoto(photo),
+        builder: (context, snap) {
+          final bytes = snap.data;
+          if (bytes == null) return initialsFace;
+          return ClipOval(
+            child: Image.memory(
+              bytes,
+              width: size,
+              height: size,
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+            ),
+          );
+        },
+      );
+    }
     return Container(
       width: size,
       height: size,
@@ -55,10 +84,7 @@ class UserAvatar extends StatelessWidget {
         border: Border.all(color: p.border),
       ),
       alignment: Alignment.center,
-      child: Text(
-        initials.isEmpty ? '?' : initials,
-        style: HaiderText.section.copyWith(color: p.primary),
-      ),
+      child: face,
     );
   }
 }
@@ -156,15 +182,42 @@ class StatusCard extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: HaiderSpacing.s16),
+              // From and To as plain labelled text: an arrow glyph can be
+              // missing from the bundled font, and a missing pickup or
+              // destination is not something a rider should guess.
               Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(Icons.location_on_rounded,
-                      size: 20, color: p.inkMuted),
-                  const SizedBox(width: HaiderSpacing.s8),
+                  SizedBox(
+                    width: 44,
+                    child: Text('From',
+                        style: HaiderText.label.copyWith(color: p.inkMuted)),
+                  ),
                   Expanded(
                     child: Text(
-                      '${status.originText}  →  ${status.destinationText}',
+                      status.originText,
                       style: HaiderText.section,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: HaiderSpacing.s8),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: 44,
+                    child: Text('To',
+                        style: HaiderText.label.copyWith(color: p.inkMuted)),
+                  ),
+                  Expanded(
+                    child: Text(
+                      status.destinationText,
+                      style: HaiderText.body,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
                 ],

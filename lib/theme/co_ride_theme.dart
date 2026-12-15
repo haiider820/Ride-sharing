@@ -16,5 +16,17 @@ abstract final class CoRidePalette {
     accent: Color(0xFF7DD3FC), // sky
   );
 
+  /// Optional light theme (never the default): warm paper background with
+  /// a darker road orange and a deep sky accent, so every colour keeps its
+  /// 4.5+ contrast on light surfaces.
+  static const HaiderPalette lightPalette = HaiderPalette(
+    name: 'CO-Ride Light',
+    background: Color(0xFFFFFAF5), // warm paper
+    primary: Color(0xFF9A3412), // burnt orange
+    accent: Color(0xFF075985), // deep sky
+  );
+
   static ThemeData get theme => HaiderTheme.fromPalette(palette);
+
+  static ThemeData get lightTheme => HaiderTheme.fromPalette(lightPalette);
 }

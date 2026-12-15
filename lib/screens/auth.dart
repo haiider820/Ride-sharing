@@ -1,14 +1,25 @@
-import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:haider_ui/haider_ui.dart';
 
-import '../core/security.dart';
 import '../core/validation.dart';
 import '../providers.dart';
 import '../widgets/route_line.dart';
+
+String _friendlyError(Object error) {
+  final text = error.toString();
+  for (final prefix in const [
+    'StateError: ',
+    'Bad state: ',
+    'ApiException: ',
+    'Exception: ',
+  ]) {
+    if (text.startsWith(prefix)) return text.substring(prefix.length);
+  }
+  return text;
+}
 
 /// Splash (hero): the route-line is the one living thing. Lasts only as
 /// long as the session restore takes (max 2 s), then routes by auth state.
@@ -28,7 +39,11 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
 
   Future<void> _go() async {
     final stopwatch = Stopwatch()..start();
-    await ref.read(authProvider.notifier).restore();
+    try {
+      await ref.read(authProvider.notifier).restore();
+    } catch (_) {
+      // A failed restore must never trap the user on the splash.
+    }
     final remaining = const Duration(milliseconds: 1200) - stopwatch.elapsed;
     if (remaining > Duration.zero) await Future.delayed(remaining);
     if (!mounted) return;
@@ -157,47 +172,11 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   }
 }
 
-/// Login (Rule 14): full-scene background + frosted card, one title +
-/// one CTA, living route-line logo top-left, no fade on success —
-/// straight to home. Phone OTP only: no anonymous posting.
-class PhoneLoginScreen extends ConsumerStatefulWidget {
-  const PhoneLoginScreen({super.key});
+/// Shared full-scene auth frame: drawn road at dusk, frosted card.
+class _AuthFrame extends StatelessWidget {
+  const _AuthFrame({required this.children});
 
-  @override
-  ConsumerState<PhoneLoginScreen> createState() => _PhoneLoginScreenState();
-}
-
-class _PhoneLoginScreenState extends ConsumerState<PhoneLoginScreen> {
-  final _phone = TextEditingController();
-  String? _error;
-  bool _sending = false;
-
-  @override
-  void dispose() {
-    _phone.dispose();
-    super.dispose();
-  }
-
-  Future<void> _send() async {
-    final normalised = normalisePkPhone(_phone.text);
-    if (normalised == null) {
-      setState(() => _error = 'Enter a valid Pakistani mobile number, e.g. 0301-2345678.');
-      return;
-    }
-    setState(() {
-      _error = null;
-      _sending = true;
-    });
-    try {
-      await ref.read(authRepoProvider).sendOtp(normalised);
-      if (!mounted) return;
-      Navigator.pushNamed(context, '/otp', arguments: normalised);
-    } catch (e) {
-      setState(() => _error = e.toString().replaceFirst('StateError: ', ''));
-    } finally {
-      if (mounted) setState(() => _sending = false);
-    }
-  }
+  final List<Widget> children;
 
   @override
   Widget build(BuildContext context) {
@@ -206,15 +185,15 @@ class _PhoneLoginScreenState extends ConsumerState<PhoneLoginScreen> {
       body: Stack(
         fit: StackFit.expand,
         children: [
-          // Full-scene background: the road at dusk, drawn, no photo.
           CustomPaint(painter: _LoginScenePainter()),
           SafeArea(
-            child: Column(
-              children: [
-                Align(
-                  alignment: Alignment.topLeft,
-                  child: Padding(
-                    padding: const EdgeInsets.all(HaiderSpacing.s16),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(HaiderSpacing.s24),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Align(
+                    alignment: Alignment.topLeft,
                     child: SizedBox(
                       width: 120,
                       height: 48,
@@ -226,11 +205,8 @@ class _PhoneLoginScreenState extends ConsumerState<PhoneLoginScreen> {
                       ),
                     ),
                   ),
-                ),
-                const Spacer(),
-                Padding(
-                  padding: const EdgeInsets.all(HaiderSpacing.s24),
-                  child: ClipRRect(
+                  const SizedBox(height: HaiderSpacing.s48),
+                  ClipRRect(
                     borderRadius: BorderRadius.circular(32),
                     child: BackdropFilter(
                       filter: ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16),
@@ -245,43 +221,240 @@ class _PhoneLoginScreenState extends ConsumerState<PhoneLoginScreen> {
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            const Text('Log in to CO-Ride',
-                                style: HaiderText.title),
-                            const SizedBox(height: HaiderSpacing.s16),
-                            HaiderTextField(
-                              label: 'Mobile number',
-                              hint: '0301-2345678',
-                              controller: _phone,
-                              keyboardType: TextInputType.phone,
-                              errorText: _error,
-                              onSubmitted: (_) => _send(),
-                            ),
-                            const SizedBox(height: HaiderSpacing.s8),
-                            Text(
-                              'We send a 6-digit code by SMS. Your number is '
-                              'only shown to people you travel with.',
-                              style: HaiderText.small
-                                  .copyWith(color: p.inkMuted),
-                            ),
-                            const SizedBox(height: HaiderSpacing.s16),
-                            HaiderButton(
-                              label: 'Send code',
-                              loading: _sending,
-                              onPressed: _sending ? null : _send,
-                            ),
-                          ],
+                          children: children,
                         ),
                       ),
                     ),
                   ),
-                ),
-                const Spacer(),
-              ],
+                ],
+              ),
             ),
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Login (Rule 14): email + password, one primary CTA. No fade on success —
+/// straight to home, or profile setup when the city is still missing.
+class LoginScreen extends ConsumerStatefulWidget {
+  const LoginScreen({super.key});
+
+  @override
+  ConsumerState<LoginScreen> createState() => _LoginScreenState();
+}
+
+class _LoginScreenState extends ConsumerState<LoginScreen> {
+  final _email = TextEditingController();
+  final _password = TextEditingController();
+  String? _error;
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _email.dispose();
+    _password.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final emailErr = validateEmail(_email.text);
+    if (emailErr != null) {
+      setState(() => _error = emailErr);
+      return;
+    }
+    if (_password.text.isEmpty) {
+      setState(() => _error = 'Enter your password.');
+      return;
+    }
+    setState(() {
+      _error = null;
+      _busy = true;
+    });
+    try {
+      final user = await ref.read(authRepoProvider).signIn(
+            email: _email.text,
+            password: _password.text,
+          );
+      await ref.read(authProvider.notifier).signIn(user);
+      if (!mounted) return;
+      Navigator.pushNamedAndRemoveUntil(
+        context,
+        user.isProfileComplete ? '/home' : '/profile-setup',
+        (_) => false,
+      );
+    } catch (e) {
+      if (mounted) setState(() => _error = _friendlyError(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.haider;
+    return _AuthFrame(
+      children: [
+        const Text('Welcome back', style: HaiderText.title),
+        const SizedBox(height: HaiderSpacing.s8),
+        Text(
+          'Log in with your email and password.',
+          style: HaiderText.small.copyWith(color: p.inkMuted),
+        ),
+        const SizedBox(height: HaiderSpacing.s16),
+        HaiderTextField(
+          label: 'Email',
+          hint: 'you@example.com',
+          controller: _email,
+          keyboardType: TextInputType.emailAddress,
+          textInputAction: TextInputAction.next,
+        ),
+        const SizedBox(height: HaiderSpacing.s16),
+        HaiderTextField(
+          label: 'Password',
+          hint: 'Your password',
+          controller: _password,
+          obscureText: true,
+          textInputAction: TextInputAction.done,
+          errorText: _error,
+          onSubmitted: (_) => _submit(),
+        ),
+        const SizedBox(height: HaiderSpacing.s16),
+        HaiderButton(
+          label: 'Log in',
+          loading: _busy,
+          onPressed: _busy ? null : _submit,
+        ),
+        const SizedBox(height: HaiderSpacing.s8),
+        HaiderButton.ghost(
+          label: 'New here? Create an account',
+          onPressed: _busy
+              ? null
+              : () => Navigator.pushReplacementNamed(context, '/signup'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Sign up: name, email and password. A missing city sends the new user
+/// to the one-step profile setup before posting is unlocked.
+class SignupScreen extends ConsumerStatefulWidget {
+  const SignupScreen({super.key});
+
+  @override
+  ConsumerState<SignupScreen> createState() => _SignupScreenState();
+}
+
+class _SignupScreenState extends ConsumerState<SignupScreen> {
+  final _name = TextEditingController();
+  final _email = TextEditingController();
+  final _password = TextEditingController();
+  final _confirm = TextEditingController();
+  String? _error;
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _email.dispose();
+    _password.dispose();
+    _confirm.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final error = validateDisplayName(_name.text) ??
+        validateEmail(_email.text) ??
+        validatePassword(_password.text) ??
+        (_confirm.text != _password.text ? 'Passwords do not match.' : null);
+    if (error != null) {
+      setState(() => _error = error);
+      return;
+    }
+    setState(() {
+      _error = null;
+      _busy = true;
+    });
+    try {
+      final user = await ref.read(authRepoProvider).signUp(
+            name: _name.text,
+            email: _email.text,
+            password: _password.text,
+          );
+      await ref.read(authProvider.notifier).signIn(user);
+      if (!mounted) return;
+      Navigator.pushNamedAndRemoveUntil(
+        context,
+        user.isProfileComplete ? '/home' : '/profile-setup',
+        (_) => false,
+      );
+    } catch (e) {
+      if (mounted) setState(() => _error = _friendlyError(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.haider;
+    return _AuthFrame(
+      children: [
+        const Text('Create your account', style: HaiderText.title),
+        const SizedBox(height: HaiderSpacing.s8),
+        Text(
+          'One account, then post a trip or ask to join one.',
+          style: HaiderText.small.copyWith(color: p.inkMuted),
+        ),
+        const SizedBox(height: HaiderSpacing.s16),
+        HaiderTextField(
+          label: 'Full name',
+          hint: 'Ayesha Khan',
+          controller: _name,
+          textInputAction: TextInputAction.next,
+        ),
+        const SizedBox(height: HaiderSpacing.s16),
+        HaiderTextField(
+          label: 'Email',
+          hint: 'you@example.com',
+          controller: _email,
+          keyboardType: TextInputType.emailAddress,
+          textInputAction: TextInputAction.next,
+        ),
+        const SizedBox(height: HaiderSpacing.s16),
+        HaiderTextField(
+          label: 'Password',
+          hint: 'At least 8 characters',
+          controller: _password,
+          obscureText: true,
+          textInputAction: TextInputAction.next,
+        ),
+        const SizedBox(height: HaiderSpacing.s16),
+        HaiderTextField(
+          label: 'Confirm password',
+          hint: 'Repeat your password',
+          controller: _confirm,
+          obscureText: true,
+          textInputAction: TextInputAction.done,
+          errorText: _error,
+          onSubmitted: (_) => _submit(),
+        ),
+        const SizedBox(height: HaiderSpacing.s16),
+        HaiderButton(
+          label: 'Create account',
+          loading: _busy,
+          onPressed: _busy ? null : _submit,
+        ),
+        const SizedBox(height: HaiderSpacing.s8),
+        HaiderButton.ghost(
+          label: 'I already have an account',
+          onPressed: _busy
+              ? null
+              : () => Navigator.pushReplacementNamed(context, '/login'),
+        ),
+      ],
     );
   }
 }
@@ -335,133 +508,4 @@ class _LoginScenePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
-}
-
-/// OTP entry: 6 digits, resend after a 60 s cooldown. Demo build accepts
-/// any 6-digit code and says so — production uses the FastAPI backend SMS OTP.
-class OtpScreen extends ConsumerStatefulWidget {
-  const OtpScreen({super.key, required this.phone});
-
-  final String phone;
-
-  @override
-  ConsumerState<OtpScreen> createState() => _OtpScreenState();
-}
-
-class _OtpScreenState extends ConsumerState<OtpScreen> {
-  final _code = TextEditingController();
-  final _cooldown = OtpCooldown();
-  String? _error;
-  bool _verifying = false;
-  Timer? _timer;
-
-  @override
-  void initState() {
-    super.initState();
-    _cooldown.markSent();
-    _timer = Timer.periodic(
-      const Duration(seconds: 1),
-      (_) => mounted ? setState(() {}) : null,
-    );
-  }
-
-  @override
-  void dispose() {
-    _code.dispose();
-    _timer?.cancel();
-    super.dispose();
-  }
-
-  Future<void> _verify() async {
-    if (!isValidOtp(_code.text)) {
-      setState(() => _error = 'Enter the 6-digit code.');
-      return;
-    }
-    setState(() {
-      _error = null;
-      _verifying = true;
-    });
-    try {
-      final user = await ref
-          .read(authRepoProvider)
-          .verifyOtp(widget.phone, _code.text.trim());
-      await ref.read(authProvider.notifier).signIn(user);
-      if (!mounted) return;
-      // Rule 14: no fade, no logo grow — straight on. Profile setup is
-      // required before posting/requesting, but the feed stays browsable
-      // as a preview, so setup offers a "browse first" way out.
-      Navigator.pushNamedAndRemoveUntil(
-        context,
-        user.isProfileComplete ? '/home' : '/profile-setup',
-        (_) => false,
-      );
-    } catch (e) {
-      setState(() => _error = e.toString().replaceFirst('StateError: ', ''));
-    } finally {
-      if (mounted) setState(() => _verifying = false);
-    }
-  }
-
-  Future<void> _resend() async {
-    if (!_cooldown.canResend) return;
-    _cooldown.markSent();
-    await ref.read(authRepoProvider).sendOtp(widget.phone);
-    if (mounted) setState(() {});
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.haider;
-    final remaining = _cooldown.remaining.inSeconds;
-    final isApiMode = ref.watch(isApiModeProvider);
-    return Scaffold(
-      appBar: AppBar(title: const Text('Enter code')),
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(HaiderSpacing.s24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const RouteLine(state: RouteLineState.waiting, height: 96),
-              const SizedBox(height: HaiderSpacing.s24),
-              Text(
-                'Code sent to ${maskPhone(widget.phone)}',
-                style: HaiderText.body,
-              ),
-              const SizedBox(height: HaiderSpacing.s8),
-              Text(
-                isApiMode
-                    ? 'Enter the 6-digit code sent to your phone by SMS.'
-                    : 'Demo build: any 6-digit code works. In production this is '
-                        'a real SMS code from the CO-Ride server.',
-                style: HaiderText.small.copyWith(color: p.inkMuted),
-              ),
-              const SizedBox(height: HaiderSpacing.s24),
-              HaiderTextField(
-                label: '6-digit code',
-                hint: '123456',
-                controller: _code,
-                keyboardType: TextInputType.number,
-                errorText: _error,
-                onSubmitted: (_) => _verify(),
-              ),
-              const Spacer(),
-              HaiderButton(
-                label: 'Verify & continue',
-                loading: _verifying,
-                onPressed: _verifying ? null : _verify,
-              ),
-              const SizedBox(height: HaiderSpacing.s8),
-              HaiderButton.ghost(
-                label: remaining > 0
-                    ? 'Resend code in ${remaining}s'
-                    : 'Resend code',
-                onPressed: remaining > 0 ? null : _resend,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
 }

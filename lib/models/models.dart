@@ -47,7 +47,7 @@ extension RequestTypeLabel on RequestType {
       };
 }
 
-enum RideStatusState { active, matched, full, expired, cancelled }
+enum RideStatusState { active, matched, full, expired, cancelled, completed }
 
 extension RideStatusStateLabel on RideStatusState {
   String get label => switch (this) {
@@ -56,10 +56,63 @@ extension RideStatusStateLabel on RideStatusState {
         RideStatusState.full => 'Full',
         RideStatusState.expired => 'Expired',
         RideStatusState.cancelled => 'Cancelled',
+        RideStatusState.completed => 'Completed',
+      };
+
+  /// Ended rides (and their chats) belong in history, not in the
+  /// active lists.
+  bool get isHistory =>
+      this == RideStatusState.completed ||
+      this == RideStatusState.cancelled ||
+      this == RideStatusState.expired;
+}
+
+enum RequestState { pending, accepted, declined, cancelled, expired }
+
+extension RequestStateLabel on RequestState {
+  String get label => switch (this) {
+        RequestState.pending => 'Pending',
+        RequestState.accepted => 'Accepted',
+        RequestState.declined => 'Declined',
+        RequestState.cancelled => 'Cancelled',
+        RequestState.expired => 'Expired',
       };
 }
 
-enum RequestState { pending, accepted, declined, cancelled }
+/// Account role. Admins get the in-app admin dashboard.
+enum UserRole { user, admin }
+
+/// Driver onboarding state.
+enum DriverStatus { none, pending, approved, rejected }
+
+extension DriverStatusLabel on DriverStatus {
+  String get label => switch (this) {
+        DriverStatus.none => 'Not a driver',
+        DriverStatus.pending => 'Pending review',
+        DriverStatus.approved => 'Approved',
+        DriverStatus.rejected => 'Rejected',
+      };
+}
+
+enum PaymentMethod { cash, wallet, card }
+
+extension PaymentMethodLabel on PaymentMethod {
+  String get label => switch (this) {
+        PaymentMethod.cash => 'Cash',
+        PaymentMethod.wallet => 'Wallet',
+        PaymentMethod.card => 'Card',
+      };
+}
+
+enum VehicleType { car, bike, van }
+
+extension VehicleTypeLabel on VehicleType {
+  String get label => switch (this) {
+        VehicleType.car => 'Car',
+        VehicleType.bike => 'Bike',
+        VehicleType.van => 'Van',
+      };
+}
 
 class AppUser {
   const AppUser({
@@ -71,10 +124,19 @@ class AppUser {
     this.city,
     this.bio,
     this.isVerified = false,
-    this.isPhoneVerified = false,
     this.rating = 0,
     this.ratingCount = 0,
     this.tripCount = 0,
+    this.role = UserRole.user,
+    this.isSuspended = false,
+    this.isDriverVerified = false,
+    this.driverStatus = DriverStatus.none,
+    this.vehicleType = 'car',
+    this.vehicleModel,
+    this.licenseNumber,
+    this.idDocumentUrl,
+    this.licenseDocumentUrl,
+    this.walletBalance = 0,
     required this.createdAt,
   });
 
@@ -92,28 +154,39 @@ class AppUser {
   final String? bio;
   final bool isVerified;
 
-  /// True once the OTP flow has verified this phone number. Set by the
-  /// auth repository on successful OTP verification.
-  final bool isPhoneVerified;
-
   /// Average rating (0 when unrated). Never invented: starts at 0 and
   /// only changes through real reviews.
   final double rating;
   final int ratingCount;
   final int tripCount;
+
+  /// Account role, driver onboarding state and wallet balance.
+  final UserRole role;
+  final bool isSuspended;
+  final bool isDriverVerified;
+  final DriverStatus driverStatus;
+  final String vehicleType;
+  final String? vehicleModel;
+
+  /// Driver verification details. Only the owner and admins receive these
+  /// from the API; documents are served through an authenticated request.
+  final String? licenseNumber;
+  final String? idDocumentUrl;
+  final String? licenseDocumentUrl;
+  final double walletBalance;
+
+  bool get isAdmin => role == UserRole.admin;
+
   final DateTime createdAt;
 
-  /// PROFILE GATE — computed from the required fields being non-null:
-  /// a real name (not the 'Traveller' placeholder assigned at first OTP
-  /// sign-in), a photo, and a phone-verified account. Posting a status
+  /// PROFILE GATE — a real display name and a home city. Posting a status
   /// and requesting to join are locked until this is true — enforced in
-  /// the repository AND on the FastAPI server, not just in the UI. The feed
-  /// stays readable before that (read-only preview).
+  /// the repository AND on the API server, not just in the UI. The
+  /// feed stays readable before that (read-only preview).
   bool get isProfileComplete =>
       name.trim().length >= 2 &&
       name.trim().toLowerCase() != 'traveller' &&
-      (photoUrl ?? '').trim().isNotEmpty &&
-      isPhoneVerified;
+      (city ?? '').trim().isNotEmpty;
 
   AppUser copyWith({
     String? name,
@@ -121,10 +194,19 @@ class AppUser {
     String? city,
     String? bio,
     bool? isVerified,
-    bool? isPhoneVerified,
     double? rating,
     int? ratingCount,
     int? tripCount,
+    UserRole? role,
+    bool? isSuspended,
+    bool? isDriverVerified,
+    DriverStatus? driverStatus,
+    String? vehicleType,
+    String? vehicleModel,
+    String? licenseNumber,
+    String? idDocumentUrl,
+    String? licenseDocumentUrl,
+    double? walletBalance,
   }) =>
       AppUser(
         id: id,
@@ -135,10 +217,19 @@ class AppUser {
         city: city ?? this.city,
         bio: bio ?? this.bio,
         isVerified: isVerified ?? this.isVerified,
-        isPhoneVerified: isPhoneVerified ?? this.isPhoneVerified,
         rating: rating ?? this.rating,
         ratingCount: ratingCount ?? this.ratingCount,
         tripCount: tripCount ?? this.tripCount,
+        role: role ?? this.role,
+        isSuspended: isSuspended ?? this.isSuspended,
+        isDriverVerified: isDriverVerified ?? this.isDriverVerified,
+        driverStatus: driverStatus ?? this.driverStatus,
+        vehicleType: vehicleType ?? this.vehicleType,
+        vehicleModel: vehicleModel ?? this.vehicleModel,
+        licenseNumber: licenseNumber ?? this.licenseNumber,
+        idDocumentUrl: idDocumentUrl ?? this.idDocumentUrl,
+        licenseDocumentUrl: licenseDocumentUrl ?? this.licenseDocumentUrl,
+        walletBalance: walletBalance ?? this.walletBalance,
         createdAt: createdAt,
       );
 }
@@ -166,6 +257,11 @@ class RideStatus {
     this.acceptsPackage = false,
     this.packageTerms = '',
     this.state = RideStatusState.active,
+    this.distanceKm,
+    this.vehicleType = 'car',
+    this.estimatedFare,
+    this.askedFare,
+    this.surgeMultiplier = 1.0,
     required this.createdAt,
   });
 
@@ -206,6 +302,16 @@ class RideStatus {
   final RideStatusState state;
   final DateTime createdAt;
 
+  /// Fare preview attached by the server when a distance is provided.
+  final double? distanceKm;
+  final String vehicleType;
+  final double? estimatedFare;
+
+  /// The poster's own asking fare, when they set one (overrides the
+  /// estimate for negotiation).
+  final double? askedFare;
+  final double surgeMultiplier;
+
   int get spotsLeft => companionLimit - companionsAccepted;
 
   bool get isFull => spotsLeft <= 0;
@@ -244,16 +350,25 @@ class RideStatus {
     bool? acceptsPackage,
     String? packageTerms,
     RideStatusState? state,
+    double? distanceKm,
+    String? vehicleType,
+    double? estimatedFare,
+    double? askedFare,
+    double? surgeMultiplier,
+    double? originLat,
+    double? originLng,
+    double? destinationLat,
+    double? destinationLng,
   }) =>
       RideStatus(
         id: id,
         userId: userId,
         originText: originText ?? this.originText,
-        originLat: originLat,
-        originLng: originLng,
+        originLat: originLat ?? this.originLat,
+        originLng: originLng ?? this.originLng,
         destinationText: destinationText ?? this.destinationText,
-        destinationLat: destinationLat,
-        destinationLng: destinationLng,
+        destinationLat: destinationLat ?? this.destinationLat,
+        destinationLng: destinationLng ?? this.destinationLng,
         departureTime: departureTime ?? this.departureTime,
         notes: notes ?? this.notes,
         companionLimit: companionLimit ?? this.companionLimit,
@@ -267,6 +382,11 @@ class RideStatus {
         acceptsPackage: acceptsPackage ?? this.acceptsPackage,
         packageTerms: packageTerms ?? this.packageTerms,
         state: state ?? this.state,
+        distanceKm: distanceKm ?? this.distanceKm,
+        vehicleType: vehicleType ?? this.vehicleType,
+        estimatedFare: estimatedFare ?? this.estimatedFare,
+        askedFare: askedFare ?? this.askedFare,
+        surgeMultiplier: surgeMultiplier ?? this.surgeMultiplier,
         createdAt: createdAt,
       );
 }
@@ -283,6 +403,10 @@ class RideRequest {
     this.packageSize,
     this.packageWeightKg,
     this.dropOffContact,
+    this.offerFare,
+    this.expiresAt,
+    this.cancelReason,
+    this.rideState = RideStatusState.active,
     required this.createdAt,
   });
 
@@ -291,6 +415,17 @@ class RideRequest {
   final String requesterId;
   final String message;
   final RequestState status;
+
+  /// State of the ride this request belongs to: ended rides move their
+  /// requests (even accepted ones) to history.
+  final RideStatusState rideState;
+
+  /// Old requests belong in history, not in the active list.
+  bool get isHistory =>
+      rideState.isHistory ||
+      status == RequestState.declined ||
+      status == RequestState.cancelled ||
+      status == RequestState.expired;
 
   /// Companion or package. Package requests carry the conditional
   /// fields below; companion requests leave them null.
@@ -309,9 +444,16 @@ class RideRequest {
   /// in chat.
   final String? dropOffContact;
 
+  /// The fare the requester offered, if any.
+  final double? offerFare;
+
+  /// Smart-request timer and, if cancelled, why.
+  final DateTime? expiresAt;
+  final String? cancelReason;
+
   final DateTime createdAt;
 
-  RideRequest copyWith({RequestState? status}) => RideRequest(
+  RideRequest copyWith({RequestState? status, String? cancelReason}) => RideRequest(
         id: id,
         rideStatusId: rideStatusId,
         requesterId: requesterId,
@@ -322,6 +464,10 @@ class RideRequest {
         packageSize: packageSize,
         packageWeightKg: packageWeightKg,
         dropOffContact: dropOffContact,
+        offerFare: offerFare,
+        expiresAt: expiresAt,
+        cancelReason: cancelReason ?? this.cancelReason,
+        rideState: rideState,
         createdAt: createdAt,
       );
 }
@@ -348,12 +494,25 @@ class ChatThread {
     required this.rideStatusId,
     required this.participantIds,
     this.messages = const [],
+    this.unreadCount = 0,
+    this.rideState = RideStatusState.active,
   });
 
   final String id;
   final String rideStatusId;
   final List<String> participantIds;
   final List<ChatMessage> messages;
+
+  /// Messages the other party sent that this user has not read yet.
+  final int unreadCount;
+
+  /// State of the ride this chat belongs to. Ended rides move the chat
+  /// to history and make it read-only.
+  final RideStatusState rideState;
+
+  bool get hasUnread => unreadCount > 0;
+
+  bool get isHistory => rideState.isHistory;
 
   ChatMessage? get lastMessage => messages.isEmpty ? null : messages.last;
 }
@@ -399,6 +558,8 @@ class Report {
     this.rideStatusId,
     required this.reason,
     this.details = '',
+    this.status = 'open',
+    this.adminNote = '',
     required this.createdAt,
   });
 
@@ -408,5 +569,278 @@ class Report {
   final String? rideStatusId;
   final ReportReason reason;
   final String details;
+  final String status;
+  final String adminNote;
   final DateTime createdAt;
+}
+
+/// Server-computed fare estimate.
+class FareEstimate {
+  const FareEstimate({
+    required this.distanceKm,
+    required this.vehicleType,
+    required this.baseFare,
+    required this.perKm,
+    required this.perMinute,
+    required this.surgeMultiplier,
+    required this.vehicleMultiplier,
+    required this.estimatedFare,
+    required this.minimumFare,
+    required this.commission,
+    this.currency = 'PKR',
+  });
+
+  final double distanceKm;
+  final String vehicleType;
+  final double baseFare;
+  final double perKm;
+  final double perMinute;
+  final double surgeMultiplier;
+  final double vehicleMultiplier;
+  final double estimatedFare;
+  final double minimumFare;
+  final double commission;
+  final String currency;
+
+  bool get hasSurge => surgeMultiplier > 1.0;
+}
+
+class Payment {
+  const Payment({
+    required this.id,
+    this.rideStatusId,
+    required this.payerId,
+    this.payeeId,
+    required this.amount,
+    this.commission = 0,
+    this.method = PaymentMethod.cash,
+    this.status = 'paid',
+    this.reference = '',
+    required this.createdAt,
+  });
+
+  final String id;
+  final String? rideStatusId;
+  final String payerId;
+  final String? payeeId;
+  final double amount;
+  final double commission;
+  final PaymentMethod method;
+  final String status;
+  final String reference;
+  final DateTime createdAt;
+
+  double get total => amount;
+}
+
+class Wallet {
+  const Wallet({
+    required this.balance,
+    this.currency = 'PKR',
+    this.payments = const [],
+  });
+
+  final double balance;
+  final String currency;
+  final List<Payment> payments;
+}
+
+/// A request to take money out of the wallet. Nothing leaves the balance
+/// on the user's word alone: an admin approves (or rejects) it first.
+class WithdrawalRequest {
+  const WithdrawalRequest({
+    required this.id,
+    required this.userId,
+    this.userName,
+    this.userEmail,
+    required this.amount,
+    this.status = 'pending',
+    this.note,
+    required this.createdAt,
+    this.decidedAt,
+  });
+
+  final String id;
+  final String userId;
+  final String? userName;
+  final String? userEmail;
+  final double amount;
+
+  /// pending | approved | rejected
+  final String status;
+  final String? note;
+  final DateTime createdAt;
+  final DateTime? decidedAt;
+
+  bool get isPending => status == 'pending';
+}
+
+class DriverProfile {
+  const DriverProfile({
+    required this.driverStatus,
+    required this.isDriverVerified,
+    this.vehicleType = 'car',
+    this.vehicleModel,
+    this.licenseNumber,
+    this.idDocumentUrl,
+    this.licenseDocumentUrl,
+    this.earningsToday = 0,
+    this.earningsWeek = 0,
+    this.tripsCompleted = 0,
+    this.commissionPaid = 0,
+  });
+
+  final DriverStatus driverStatus;
+  final bool isDriverVerified;
+  final String vehicleType;
+  final String? vehicleModel;
+  final String? licenseNumber;
+  final String? idDocumentUrl;
+  final String? licenseDocumentUrl;
+  final double earningsToday;
+  final double earningsWeek;
+  final int tripsCompleted;
+  final double commissionPaid;
+}
+
+class Earnings {
+  const Earnings({
+    required this.today,
+    required this.week,
+    required this.total,
+    required this.tripsCompleted,
+    required this.commissionPaid,
+    this.currency = 'PKR',
+    this.recent = const [],
+  });
+
+  final double today;
+  final double week;
+  final double total;
+  final int tripsCompleted;
+  final double commissionPaid;
+  final String currency;
+  final List<Payment> recent;
+}
+
+class SosEvent {
+  const SosEvent({
+    required this.id,
+    required this.userId,
+    this.rideStatusId,
+    this.message = '',
+    required this.shareToken,
+    this.status = 'open',
+    required this.createdAt,
+    this.userName,
+    this.lastLat,
+    this.lastLng,
+  });
+
+  final String id;
+  final String userId;
+  final String? rideStatusId;
+  final String message;
+  final String shareToken;
+  final String status;
+  final DateTime createdAt;
+
+  /// Set when the alert is read by another participant or through the
+  /// public share link: who raised it and where they last were.
+  final String? userName;
+  final double? lastLat;
+  final double? lastLng;
+
+  bool get isResolved => status == 'resolved';
+}
+
+class AdminStats {
+  const AdminStats({
+    required this.users,
+    required this.drivers,
+    required this.pendingDrivers,
+    required this.suspended,
+    required this.activeRides,
+    required this.openReports,
+    required this.openSos,
+    required this.paymentsToday,
+    required this.revenueTotal,
+  });
+
+  final int users;
+  final int drivers;
+  final int pendingDrivers;
+  final int suspended;
+  final int activeRides;
+  final int openReports;
+  final int openSos;
+  final double paymentsToday;
+  final double revenueTotal;
+}
+
+class FareRule {
+  const FareRule({    required this.baseFare,
+    required this.perKm,
+    required this.perMinute,
+    required this.minimumFare,
+    required this.carMultiplier,
+    required this.bikeMultiplier,
+    required this.vanMultiplier,
+    required this.peakMultiplier,
+    required this.nightMultiplier,
+    required this.nightStartHour,
+    required this.nightEndHour,
+    required this.commissionPercent,
+  });
+
+  final double baseFare;
+  final double perKm;
+  final double perMinute;
+  final double minimumFare;
+  final double carMultiplier;
+  final double bikeMultiplier;
+  final double vanMultiplier;
+  final double peakMultiplier;
+  final double nightMultiplier;
+  final int nightStartHour;
+  final int nightEndHour;
+  final double commissionPercent;
+}
+
+/// A place resolved through OpenStreetMap's Nominatim search.
+class GeoPlace {
+  const GeoPlace({required this.name, required this.lat, required this.lon});
+
+  final String name;
+  final double lat;
+  final double lon;
+}
+
+/// One breadcrumb of a participant's live trail.
+class TrailPoint {
+  const TrailPoint({required this.lat, required this.lng, required this.at});
+
+  final double lat;
+  final double lng;
+  final DateTime at;
+}
+
+/// One participant's last shared position on a ride, plus the recent path
+/// they travelled (used to draw the inDrive/Uber-style live trail).
+class TrackedPosition {
+  const TrackedPosition({
+    required this.userId,
+    required this.name,
+    required this.lat,
+    required this.lng,
+    required this.updatedAt,
+    this.trail = const [],
+  });
+
+  final String userId;
+  final String name;
+  final double lat;
+  final double lng;
+  final DateTime updatedAt;
+  final List<TrailPoint> trail;
 }

@@ -3,17 +3,25 @@ import '../core/validation.dart';
 import '../models/models.dart';
 
 /// Repository interfaces. The app runs on [DemoRideRepository] (demo-only)
-/// by default; the real path is the FastAPI backend — see
+/// by default; the real path is the CO-Ride API — see
 /// [ApiRideRepository] in api_repository.dart, same interface, no screen
 /// changes when switching backends.
 
 abstract class AuthRepository {
-  /// Sends an OTP to [phone] (demo: any 6-digit code is accepted and the
-  /// demo code is shown on the OTP screen — never do this in production).
-  Future<void> sendOtp(String phone);
+  /// Signs in an existing account with email + password and returns the
+  /// signed-in user. Throws a [StateError] with a user-safe message on
+  /// bad credentials.
+  Future<AppUser> signIn({
+    required String email,
+    required String password,
+  });
 
-  /// Verifies [code] for [phone] and returns the signed-in user.
-  Future<AppUser> verifyOtp(String phone, String code);
+  /// Creates an account and returns the signed-in user.
+  Future<AppUser> signUp({
+    required String name,
+    required String email,
+    required String password,
+  });
 
   Future<AppUser?> currentUser();
   Future<void> signOut();
@@ -31,9 +39,15 @@ abstract class RideRepository {
   });
 
   Future<RideStatus?> getStatus(String id);
+
+  /// Statuses posted by [userId], newest first. Unlike [feed], this also
+  /// returns full/expired statuses so the poster can still manage them.
+  Future<List<RideStatus>> myStatuses(String userId);
+
   Future<RideStatus> postStatus(RideStatus draft);
   Future<RideStatus> updateStatus(RideStatus status);
   Future<void> cancelStatus(String id, String userId);
+  Future<RideStatus> completeStatus(String id, String userId);
 
   Future<RideRequest> requestToJoin({
     required String rideStatusId,
@@ -44,6 +58,7 @@ abstract class RideRepository {
     PackageSize? packageSize,
     double? packageWeightKg,
     String? dropOffContact,
+    double? offerFare,
   });
   Future<List<RideRequest>> incomingRequests(String userId);
   Future<List<RideRequest>> sentRequests(String userId);
@@ -52,6 +67,14 @@ abstract class RideRepository {
     required String posterId,
     required bool accept,
   });
+  Future<RideRequest> cancelRequest({
+    required String requestId,
+    required String reason,
+  });
+
+  /// The poster removes an accepted companion (wrong person accepted by
+  /// mistake). The seat is freed and the ride reopens.
+  Future<RideRequest> removeCompanion(String requestId);
 
   Future<AppUser?> getUser(String id);
   Future<List<AppUser>> usersByIds(List<String> ids);
@@ -69,6 +92,10 @@ abstract class RideRepository {
 abstract class ChatRepository {
   Future<ChatThread?> threadForRide(String rideStatusId, String userId);
   Future<List<ChatThread>> threadsForUser(String userId);
+
+  /// Total unread messages across all chats (for the tab badge).
+  Future<int> unreadCount(String userId);
+  Future<void> markRead(String threadId, String userId);
   Future<ChatThread> sendMessage({
     required String threadId,
     required String senderId,
@@ -152,6 +179,15 @@ class DemoRideRepository implements RideRepository {
 
   @override
   Future<RideStatus?> getStatus(String id) async => statuses[id];
+
+  @override
+  Future<List<RideStatus>> myStatuses(String userId) async {
+    final list = statuses.values
+        .where((s) => s.userId == userId)
+        .toList()
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return list;
+  }
 
   @override
   Future<RideStatus> postStatus(RideStatus draft) async {
@@ -254,6 +290,22 @@ class DemoRideRepository implements RideRepository {
   }
 
   @override
+  Future<RideStatus> completeStatus(String id, String userId) async {
+    final existing = statuses[id];
+    if (existing == null) throw StateError('Status not found.');
+    if (existing.userId != userId) {
+      throw StateError('Only the poster can complete this ride.');
+    }
+    if (existing.state != RideStatusState.matched &&
+        existing.state != RideStatusState.full) {
+      throw StateError('Only a matched ride can be completed.');
+    }
+    final done = existing.copyWith(state: RideStatusState.completed);
+    statuses[id] = done;
+    return done;
+  }
+
+  @override
   Future<RideRequest> requestToJoin({
     required String rideStatusId,
     required String requesterId,
@@ -263,6 +315,7 @@ class DemoRideRepository implements RideRepository {
     PackageSize? packageSize,
     double? packageWeightKg,
     String? dropOffContact,
+    double? offerFare,
   }) async {
     // PROFILE GATING (repository level): an incomplete profile cannot
     // request either. The poster sees the request type (passenger or
@@ -323,6 +376,7 @@ class DemoRideRepository implements RideRepository {
       dropOffContact: dropOffContact == null
           ? null
           : sanitiseFreeText(dropOffContact, maxLength: 60),
+      offerFare: offerFare,
       createdAt: DateTime.now(),
     );
     requests[req.id] = req;
@@ -385,6 +439,59 @@ class DemoRideRepository implements RideRepository {
     );
     requests[requestId] = answered;
     return answered;
+  }
+
+  @override
+  Future<RideRequest> cancelRequest({
+    required String requestId,
+    required String reason,
+  }) async {
+    final req = requests[requestId];
+    if (req == null) throw StateError('Request not found.');
+    if (req.status != RequestState.pending &&
+        req.status != RequestState.accepted) {
+      throw StateError('Only a pending or accepted request can be cancelled.');
+    }
+    if (req.status == RequestState.accepted) {
+      // Leaving frees the seat and reopens the ride, like the server does.
+      final status = statuses[req.rideStatusId];
+      if (status != null) {
+        final left = status.companionsAccepted - 1;
+        statuses[status.id] = status.copyWith(
+          companionsAccepted: left < 0 ? 0 : left,
+          state: left <= 0 ? RideStatusState.active : RideStatusState.matched,
+        );
+      }
+    }
+    final cancelled = req.copyWith(
+      status: RequestState.cancelled,
+      cancelReason: reason.trim().isEmpty ? 'Cancelled by requester' : reason,
+    );
+    requests[requestId] = cancelled;
+    return cancelled;
+  }
+
+  @override
+  Future<RideRequest> removeCompanion(String requestId) async {
+    final req = requests[requestId];
+    if (req == null) throw StateError('Request not found.');
+    if (req.status != RequestState.accepted) {
+      throw StateError('Only an accepted companion can be removed.');
+    }
+    final status = statuses[req.rideStatusId];
+    if (status != null) {
+      final left = status.companionsAccepted - 1;
+      statuses[status.id] = status.copyWith(
+        companionsAccepted: left < 0 ? 0 : left,
+        state: left <= 0 ? RideStatusState.active : RideStatusState.matched,
+      );
+    }
+    final removed = req.copyWith(
+      status: RequestState.cancelled,
+      cancelReason: 'Removed by the driver',
+    );
+    requests[requestId] = removed;
+    return removed;
   }
 
   @override
@@ -503,6 +610,7 @@ class DemoChatRepository implements ChatRepository {
       id: 'chat-${++_seq}',
       rideStatusId: rideStatusId,
       participantIds: [status.userId, other],
+      rideState: status.state,
     );
     _threads[thread.id] = thread;
     return thread;
@@ -510,6 +618,28 @@ class DemoChatRepository implements ChatRepository {
 
   @override
   Future<List<ChatThread>> threadsForUser(String userId) async {
+    // Materialise a thread for every accepted request that involves this
+    // user, whether they are the poster or the requester. Without this the
+    // chat list would stay empty until something else happened to open the
+    // thread, so the poster could never reach the chat after accepting.
+    for (final req in rides.requests.values) {
+      if (req.status != RequestState.accepted) continue;
+      final status = rides.statuses[req.rideStatusId];
+      if (status == null) continue;
+      if (status.userId != userId && req.requesterId != userId) continue;
+      final exists = _threads.values.any((t) =>
+          t.rideStatusId == req.rideStatusId &&
+          t.participantIds.contains(status.userId) &&
+          t.participantIds.contains(req.requesterId));
+      if (exists) continue;
+      final thread = ChatThread(
+        id: 'chat-${++_seq}',
+        rideStatusId: req.rideStatusId,
+        participantIds: [status.userId, req.requesterId],
+        rideState: status.state,
+      );
+      _threads[thread.id] = thread;
+    }
     final list = _threads.values
         .where((t) => t.participantIds.contains(userId))
         .toList()
@@ -530,8 +660,7 @@ class DemoChatRepository implements ChatRepository {
     required String text,
   }) async {
     final thread = _threads[threadId];
-    if (thread == null) throw StateError('Chat not found.');
-    if (!thread.participantIds.contains(senderId)) {
+    if (thread == null) throw StateError('Chat not found.');    if (!thread.participantIds.contains(senderId)) {
       throw StateError('You are not part of this chat.');
     }
     final err = validateChatMessage(text);
@@ -547,8 +676,16 @@ class DemoChatRepository implements ChatRepository {
       rideStatusId: thread.rideStatusId,
       participantIds: thread.participantIds,
       messages: [...thread.messages, msg],
+      unreadCount: thread.unreadCount,
+      rideState: thread.rideState,
     );
     _threads[threadId] = updated;
     return updated;
   }
+
+  @override
+  Future<int> unreadCount(String userId) async => 0;
+
+  @override
+  Future<void> markRead(String threadId, String userId) async {}
 }

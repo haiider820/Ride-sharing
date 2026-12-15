@@ -1,0 +1,282 @@
+-- CO-Ride MySQL schema (plain PHP backend).
+-- Run once on a fresh database: mysql co_ride < schema.sql
+-- Idempotent per table (CREATE TABLE IF NOT EXISTS); never drops data.
+
+CREATE TABLE IF NOT EXISTS users (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(100) NOT NULL,
+  email VARCHAR(190) NOT NULL UNIQUE,
+  password_hash VARCHAR(255) NOT NULL,
+  city VARCHAR(100) NULL,
+  photo_url VARCHAR(255) NULL,
+  bio VARCHAR(500) NULL,
+  gender_preference ENUM('any','womenOnly','menOnly') NOT NULL DEFAULT 'any',
+  role ENUM('user','admin') NOT NULL DEFAULT 'user',
+  is_verified TINYINT(1) NOT NULL DEFAULT 0,
+  is_suspended TINYINT(1) NOT NULL DEFAULT 0,
+  driver_status ENUM('none','pending','approved','rejected') NOT NULL DEFAULT 'none',
+  is_driver_verified TINYINT(1) NOT NULL DEFAULT 0,
+  vehicle_type ENUM('car','bike','van') NULL,
+  vehicle_model VARCHAR(100) NULL,
+  licence_number VARCHAR(50) NULL,
+  id_doc_url VARCHAR(500) NULL,
+  licence_doc_url VARCHAR(500) NULL,
+  wallet_balance DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+  rating_sum INT UNSIGNED NOT NULL DEFAULT 0,
+  rating_count INT UNSIGNED NOT NULL DEFAULT 0,
+  trip_count INT UNSIGNED NOT NULL DEFAULT 0,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS ride_statuses (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id INT UNSIGNED NOT NULL,
+  origin_text VARCHAR(255) NOT NULL,
+  origin_lat DECIMAL(10,7) NULL,
+  origin_lng DECIMAL(10,7) NULL,
+  destination_text VARCHAR(255) NOT NULL,
+  destination_lat DECIMAL(10,7) NULL,
+  destination_lng DECIMAL(10,7) NULL,
+  departure_time DATETIME NOT NULL,
+  notes VARCHAR(500) NULL,
+  companion_limit TINYINT UNSIGNED NOT NULL DEFAULT 1,
+  companions_accepted TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  gender_preference ENUM('any','womenOnly','menOnly') NOT NULL DEFAULT 'any',
+  accepts_package TINYINT(1) NOT NULL DEFAULT 0,
+  package_terms VARCHAR(200) NOT NULL DEFAULT '',
+  has_vehicle TINYINT(1) NOT NULL DEFAULT 0,
+  vehicle_details VARCHAR(100) NULL,
+  fare_split TINYINT(1) NOT NULL DEFAULT 0,
+  post_type VARCHAR(20) NOT NULL DEFAULT 'rideShare',
+  tags VARCHAR(500) NOT NULL DEFAULT '',
+  distance_km DECIMAL(6,2) NULL,
+  vehicle_type ENUM('car','bike','van') NULL,
+  estimated_fare DECIMAL(10,2) NULL,
+  asked_fare DECIMAL(10,2) NULL,
+  surge_multiplier DECIMAL(4,2) NULL,
+  status ENUM('active','matched','full','expired','cancelled','completed') NOT NULL DEFAULT 'active',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (user_id) REFERENCES users(id),
+  INDEX idx_status_dep (status, departure_time),
+  INDEX idx_status_user (user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS ride_requests (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  ride_status_id INT UNSIGNED NOT NULL,
+  requester_id INT UNSIGNED NOT NULL,
+  request_type ENUM('companion','package') NOT NULL DEFAULT 'companion',
+  message VARCHAR(500) NULL,
+  package_description VARCHAR(255) NULL,
+  package_size ENUM('s','m','l') NULL,
+  package_weight DECIMAL(5,2) NULL,
+  dropoff_contact VARCHAR(60) NULL,
+  offer_fare DECIMAL(10,2) NULL,
+  status ENUM('pending','accepted','declined','cancelled','expired') NOT NULL DEFAULT 'pending',
+  cancel_reason VARCHAR(255) NULL,
+  expires_at DATETIME NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (ride_status_id) REFERENCES ride_statuses(id),
+  FOREIGN KEY (requester_id) REFERENCES users(id),
+  INDEX idx_req_status (ride_status_id),
+  INDEX idx_req_requester (requester_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS chats (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  ride_request_id INT UNSIGNED NOT NULL UNIQUE,
+  user_a_id INT UNSIGNED NOT NULL,
+  user_b_id INT UNSIGNED NOT NULL,
+  read_a_msg INT UNSIGNED NULL,
+  read_b_msg INT UNSIGNED NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (ride_request_id) REFERENCES ride_requests(id),
+  INDEX idx_chat_a (user_a_id),
+  INDEX idx_chat_b (user_b_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS chat_messages (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  chat_id INT UNSIGNED NOT NULL,
+  sender_id INT UNSIGNED NOT NULL,
+  body VARCHAR(2000) NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (chat_id) REFERENCES chats(id),
+  FOREIGN KEY (sender_id) REFERENCES users(id),
+  INDEX idx_chat_created (chat_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS reviews (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  ride_status_id INT UNSIGNED NOT NULL,
+  from_user_id INT UNSIGNED NOT NULL,
+  to_user_id INT UNSIGNED NOT NULL,
+  rating TINYINT UNSIGNED NOT NULL,
+  comment VARCHAR(500) NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (ride_status_id) REFERENCES ride_statuses(id),
+  FOREIGN KEY (from_user_id) REFERENCES users(id),
+  FOREIGN KEY (to_user_id) REFERENCES users(id),
+  UNIQUE KEY uq_review (ride_status_id, from_user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS reports (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  reporter_id INT UNSIGNED NOT NULL,
+  reported_user_id INT UNSIGNED NOT NULL,
+  ride_status_id INT UNSIGNED NULL,
+  reason VARCHAR(500) NOT NULL,
+  details VARCHAR(500) NOT NULL DEFAULT '',
+  status ENUM('open','resolved','dismissed') NOT NULL DEFAULT 'open',
+  admin_note VARCHAR(500) NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (reporter_id) REFERENCES users(id),
+  FOREIGN KEY (reported_user_id) REFERENCES users(id),
+  INDEX idx_report_status (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS blocks (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  blocker_id INT UNSIGNED NOT NULL,
+  blocked_id INT UNSIGNED NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (blocker_id) REFERENCES users(id),
+  FOREIGN KEY (blocked_id) REFERENCES users(id),
+  UNIQUE KEY uq_block (blocker_id, blocked_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS refresh_tokens (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id INT UNSIGNED NOT NULL,
+  token_hash CHAR(64) NOT NULL,
+  expires_at DATETIME NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (user_id) REFERENCES users(id),
+  INDEX idx_token_hash (token_hash)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS device_tokens (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id INT UNSIGNED NOT NULL,
+  token VARCHAR(255) NOT NULL,
+  platform ENUM('android','ios','web') NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (user_id) REFERENCES users(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS fare_rules (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  base_fare DECIMAL(8,2) NOT NULL,
+  per_km DECIMAL(8,2) NOT NULL,
+  per_minute DECIMAL(8,2) NOT NULL,
+  minimum_fare DECIMAL(8,2) NOT NULL,
+  commission_percent DECIMAL(5,2) NOT NULL,
+  car_multiplier DECIMAL(4,2) NOT NULL DEFAULT 1.0,
+  bike_multiplier DECIMAL(4,2) NOT NULL DEFAULT 0.6,
+  van_multiplier DECIMAL(4,2) NOT NULL DEFAULT 1.4,
+  peak_multiplier DECIMAL(4,2) NOT NULL DEFAULT 1.0,
+  night_multiplier DECIMAL(4,2) NOT NULL DEFAULT 1.0,
+  night_start_hour TINYINT UNSIGNED NOT NULL DEFAULT 22,
+  night_end_hour TINYINT UNSIGNED NOT NULL DEFAULT 6,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS payments (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  ride_status_id INT UNSIGNED NULL,
+  payer_id INT UNSIGNED NOT NULL,
+  payee_id INT UNSIGNED NULL,
+  amount DECIMAL(10,2) NOT NULL,
+  commission DECIMAL(10,2) NOT NULL DEFAULT 0,
+  method ENUM('cash','wallet','card') NOT NULL,
+  status ENUM('paid','pending','refunded') NOT NULL,
+  reference VARCHAR(100) NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (ride_status_id) REFERENCES ride_statuses(id),
+  FOREIGN KEY (payer_id) REFERENCES users(id),
+  FOREIGN KEY (payee_id) REFERENCES users(id),
+  INDEX idx_pay_payer (payer_id),
+  INDEX idx_pay_payee (payee_id),
+  INDEX idx_pay_created (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS sos_events (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id INT UNSIGNED NOT NULL,
+  ride_status_id INT UNSIGNED NULL,
+  share_token VARCHAR(64) NOT NULL UNIQUE,
+  message VARCHAR(300) NOT NULL DEFAULT '',
+  last_lat DECIMAL(10,7) NULL,
+  last_lng DECIMAL(10,7) NULL,
+  status ENUM('active','acknowledged','resolved') NOT NULL DEFAULT 'active',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (user_id) REFERENCES users(id),
+  FOREIGN KEY (ride_status_id) REFERENCES ride_statuses(id),
+  INDEX idx_sos_status (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS rate_limits (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  limit_key VARCHAR(120) NOT NULL,
+  counter INT UNSIGNED NOT NULL DEFAULT 0,
+  window_start DATETIME NOT NULL,
+  UNIQUE KEY uq_rate (limit_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Uploaded images (avatars, driver documents) live in MySQL, served by
+-- api/photos/get.php; nothing user-uploaded is ever a directly web-served file.
+CREATE TABLE IF NOT EXISTS files (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  owner_id INT UNSIGNED NOT NULL,
+  kind ENUM('avatar','driver_id','driver_licence') NOT NULL,
+  mime VARCHAR(100) NOT NULL,
+  bytes MEDIUMBLOB NOT NULL,
+  size_bytes INT UNSIGNED NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (owner_id) REFERENCES users(id),
+  INDEX idx_files_owner (owner_id, kind)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Last known position per participant of a ride, for the in-app OSM map.
+CREATE TABLE IF NOT EXISTS ride_locations (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  ride_status_id INT UNSIGNED NOT NULL,
+  user_id INT UNSIGNED NOT NULL,
+  lat DECIMAL(10,7) NOT NULL,
+  lng DECIMAL(10,7) NOT NULL,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_ride_user (ride_status_id, user_id),
+  FOREIGN KEY (ride_status_id) REFERENCES ride_statuses(id),
+  FOREIGN KEY (user_id) REFERENCES users(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Breadcrumb trail per participant, so the live map can draw the path
+-- travelled (like inDrive/Uber). Pruned after a few hours and cleared when
+-- a ride ends.
+CREATE TABLE IF NOT EXISTS ride_location_points (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  ride_status_id INT UNSIGNED NOT NULL,
+  user_id INT UNSIGNED NOT NULL,
+  lat DECIMAL(10,7) NOT NULL,
+  lng DECIMAL(10,7) NOT NULL,
+  recorded_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_points_ride_user_time (ride_status_id, user_id, recorded_at),
+  FOREIGN KEY (ride_status_id) REFERENCES ride_statuses(id) ON DELETE CASCADE,
+  FOREIGN KEY (user_id) REFERENCES users(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Money never leaves a wallet on the user's word alone: a withdrawal is a
+-- request an admin approves or rejects. The balance is only debited on
+-- approval (and the ledger row is written then).
+CREATE TABLE IF NOT EXISTS withdrawal_requests (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id INT UNSIGNED NOT NULL,
+  amount DECIMAL(10,2) NOT NULL,
+  status ENUM('pending','approved','rejected') NOT NULL DEFAULT 'pending',
+  note VARCHAR(300) NULL,
+  admin_id INT UNSIGNED NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  decided_at DATETIME NULL,
+  FOREIGN KEY (user_id) REFERENCES users(id),
+  INDEX idx_withdraw_status (status, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

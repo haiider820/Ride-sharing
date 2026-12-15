@@ -9,13 +9,14 @@ import 'repositories.dart';
 /// and are wiped on logout.
 class SessionStore {
   SessionStore({FlutterSecureStorage? storage})
-      : _storage = storage ?? const FlutterSecureStorage();
+    : _storage = storage ?? const FlutterSecureStorage();
 
   static const _kUserId = 'co_ride_user_id';
   static const _kSessionToken = 'co_ride_session_token';
   static const _kSessionExpiry = 'co_ride_session_expiry';
   static const _kAccessToken = 'co_ride_api_access_token';
   static const _kRefreshToken = 'co_ride_api_refresh_token';
+  static const _kLightTheme = 'co_ride_light_theme';
 
   final FlutterSecureStorage _storage;
 
@@ -44,7 +45,7 @@ class SessionStore {
     return _storage.read(key: _kUserId);
   }
 
-  /// API JWT tokens (FastAPI backend). Stored in secure storage only,
+  /// API JWT tokens (CO-Ride API). Stored in secure storage only,
   /// same as the session token. The access token is short-lived (30 min);
   /// the refresh token (7 days) renews it.
   Future<void> saveApiTokens({
@@ -59,6 +60,13 @@ class SessionStore {
 
   Future<String?> readRefreshToken() => _storage.read(key: _kRefreshToken);
 
+  /// Theme choice is a preference, not a session: it survives logout.
+  Future<bool> readLightTheme() async =>
+      await _storage.read(key: _kLightTheme) == 'true';
+
+  Future<void> saveLightTheme(bool light) =>
+      _storage.write(key: _kLightTheme, value: light ? 'true' : 'false');
+
   Future<void> clear() async {
     await _storage.delete(key: _kUserId);
     await _storage.delete(key: _kSessionToken);
@@ -68,51 +76,90 @@ class SessionStore {
   }
 }
 
-/// Demo auth: OTP is simulated. The OTP screen accepts any 6-digit code
-/// in the demo build and says so on screen — production uses the FastAPI
-/// backend's /auth/request-otp + /auth/verify-otp (see backend/README.md).
-/// A fresh profile is created on first sign-in for the verified number.
+/// Demo admin credentials (demo build only — the real admin account is
+/// created from ADMIN_EMAIL/ADMIN_PASSWORD on the backend).
+const demoAdminEmail = 'admin@co-ride.demo';
+const demoAdminPassword = 'Admin123!';
+
+/// Demo auth: email + password, held in memory for the demo build.
+/// Production uses the CO-Ride API's /auth/signup and /auth/login.
+/// A fresh profile is created on first sign-up; completing name + city
+/// unlocks posting and requesting.
 class DemoAuthRepository implements AuthRepository {
   DemoAuthRepository(this.rides, this.session);
 
   final DemoRideRepository rides;
   final SessionStore session;
 
+  /// email -> password, demo only (never persisted).
+  final Map<String, String> _passwords = {};
+
   @override
-  Future<void> sendOtp(String phone) async {
-    final normalised = normalisePkPhone(phone);
-    if (normalised == null) {
-      throw StateError('Enter a valid Pakistani mobile number.');
+  Future<AppUser> signUp({
+    required String name,
+    required String email,
+    required String password,
+  }) async {
+    final nameErr = validateDisplayName(name);
+    if (nameErr != null) throw StateError(nameErr);
+    final emailErr = validateEmail(email);
+    if (emailErr != null) throw StateError(emailErr);
+    final passwordErr = validatePassword(password);
+    if (passwordErr != null) throw StateError(passwordErr);
+
+    final normalised = normaliseEmail(email);
+    if (_passwords.containsKey(normalised) ||
+        rides.users.values.any((u) => u.email == normalised)) {
+      throw StateError('An account with this email already exists.');
     }
-    // Demo only: no SMS is sent. The FastAPI backend sends a real SMS.
+    final user = AppUser(
+      id: 'u-$normalised',
+      name: name.trim(),
+      phone: '',
+      email: normalised,
+      createdAt: DateTime.now(),
+    );
+    rides.users[user.id] = user;
+    _passwords[normalised] = password;
+    await _save(user);
+    return user;
   }
 
   @override
-  Future<AppUser> verifyOtp(String phone, String code) async {
-    final normalised = normalisePkPhone(phone);
-    if (normalised == null) {
-      throw StateError('Enter a valid Pakistani mobile number.');
+  Future<AppUser> signIn({
+    required String email,
+    required String password,
+  }) async {
+    final normalised = normaliseEmail(email);
+    // The demo admin signs in with a fixed demo-only password so the
+    // in-app admin dashboard can be demonstrated without a server.
+    if (normalised == demoAdminEmail && password == demoAdminPassword) {
+      final admin = rides.users['u-admin'];
+      if (admin != null) {
+        await _save(admin);
+        return admin;
+      }
     }
-    if (!isValidOtp(code)) {
-      throw StateError('Enter the 6-digit code.');
+    final stored = _passwords[normalised];
+    if (stored == null || stored != password) {
+      throw StateError('Incorrect email or password.');
     }
-    final existing = rides.users.values.where((u) => u.phone == normalised);
-    // OTP success = phone verified. A returning user keeps their
-    // profile; a new user starts with the 'Traveller' placeholder name
-    // and no photo, so their profile is incomplete until setup.
-    final user = existing.isNotEmpty
-        ? existing.first.copyWith(isPhoneVerified: true)
-        : AppUser(
-            id: 'u-$normalised',
-            name: 'Traveller',
-            phone: normalised,
-            isPhoneVerified: true,
-            createdAt: DateTime.now(),
-          );
-    rides.users[user.id] = user;
-    final token = 'demo-session-${user.id}-${DateTime.now().millisecondsSinceEpoch}';
-    await session.saveSession(userId: user.id, token: token);
+    AppUser? user;
+    for (final u in rides.users.values) {
+      if (u.email == normalised) {
+        user = u;
+        break;
+      }
+    }
+    if (user == null) throw StateError('Incorrect email or password.');
+    await _save(user);
     return user;
+  }
+
+  Future<void> _save(AppUser user) async {
+    final token =
+        'demo-session-${user.id}-${DateTime.now().millisecondsSinceEpoch}';
+    await session.saveSession(userId: user.id, token: token);
   }
 
   @override

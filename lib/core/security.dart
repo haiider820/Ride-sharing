@@ -1,9 +1,9 @@
-// Security helpers: phone masking, OTP resend cooldown, and client-side
-// rate limits (the server-side enforcement outline lives in
-// backend/README.md — client limits alone are never the whole
-// defence, they just make abuse expensive before it reaches the server).
+// Security helpers: contact masking and client-side rate limits (the
+// server-side enforcement outline lives in the PHP API — client
+// limits alone are never the whole defence, they just make abuse
+// expensive before it reaches the server).
 
-// Mask a phone number so the feed and request lists never show it in
+// Mask a contact number so feeds and request lists never show it in
 // full: 0301-2345678 -> 03xx-xxxx678. The full number is revealed only
 // to the two parties of an ACCEPTED request (see RideRepository).
 String maskPhone(String phone) {
@@ -15,33 +15,10 @@ String maskPhone(String phone) {
   return '03xx-xxxx${local.substring(8)}';
 }
 
-/// OTP resend cooldown: 60 seconds between codes.
-class OtpCooldown {
-  OtpCooldown({this.cooldown = const Duration(seconds: 60)});
-
-  final Duration cooldown;
-  DateTime? _lastSent;
-
-  bool get canResend =>
-      _lastSent == null ||
-      DateTime.now().difference(_lastSent!) >= cooldown;
-
-  Duration get remaining {
-    if (_lastSent == null) return Duration.zero;
-    final left = cooldown - DateTime.now().difference(_lastSent!);
-    return left.isNegative ? Duration.zero : left;
-  }
-
-  void markSent([DateTime? at]) => _lastSent = at ?? DateTime.now();
-
-  /// Test seam: pretend a code was sent [at].
-  void markSentAt(DateTime at) => _lastSent = at;
-}
-
 /// Client-side rate limiter: N actions per rolling window. Used for
 /// statuses (max 3/day) and join requests (max 5/hour). The demo
-/// repository enforces these; the FastAPI backend must enforce them
-/// server-side too (see backend/README.md).
+/// repository enforces these; the CO-Ride API must enforce them
+/// server-side too .
 class RateLimiter {
   RateLimiter({required this.maxActions, required this.window});
 

@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import '../core/api_certificate.dart';
 import 'session_store.dart';
 
 /// Thrown for API errors. [statusCode] lets the UI distinguish the
@@ -19,14 +21,14 @@ class ApiException implements Exception {
   bool get isRateLimited => statusCode == 429;
 }
 
-/// Minimal HTTP client for the CO-Ride FastAPI backend. Adds the JWT
+/// Minimal HTTP client for the CO-Ride CO-Ride API. Adds the JWT
 /// access token, refreshes it once on a 401, and decodes errors.
 class ApiClient {
   ApiClient({
     required this.baseUrl,
     required this.session,
     http.Client? httpClient,
-  }) : _http = httpClient ?? http.Client();
+  }) : _http = httpClient ?? pinnedHttpClient();
 
   final String baseUrl;
   final SessionStore session;
@@ -59,7 +61,9 @@ class ApiClient {
     final request = http.Request(method, _uri(path, query))
       ..headers.addAll(await _headers(auth: auth));
     if (body != null) request.body = jsonEncode(body);
-    final streamed = await _http.send(request);
+    final streamed = await _http
+        .send(request)
+        .timeout(const Duration(seconds: 20));
     var response = await http.Response.fromStream(streamed);
     if (response.statusCode == 401 && auth && retry) {
       if (await _refresh()) {
@@ -74,12 +78,15 @@ class ApiClient {
     if (refreshToken == null) return false;
     try {
       final response = await _http.post(
-        _uri('/auth/refresh'),
+        _uri('/auth/refresh.php'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({'refresh_token': refreshToken}),
       );
       if (response.statusCode != 200) return false;
-      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      final decoded = jsonDecode(response.body);
+      final data = decoded is Map<String, dynamic> && decoded['ok'] == true
+          ? decoded['data'] as Map<String, dynamic>
+          : decoded as Map<String, dynamic>;
       await session.saveApiTokens(
         accessToken: data['access_token'] as String,
         refreshToken: data['refresh_token'] as String,
@@ -91,21 +98,22 @@ class ApiClient {
   }
 
   dynamic _decode(http.Response response) {
+    Map<String, dynamic>? map;
+    try {
+      final decoded = response.body.isEmpty ? null : jsonDecode(response.body);
+      if (decoded is Map<String, dynamic>) map = decoded;
+    } catch (_) {
+      map = null;
+    }
     if (response.statusCode >= 200 && response.statusCode < 300) {
       if (response.body.isEmpty) return null;
-      return jsonDecode(response.body);
+      // The CO-Ride API wraps every payload as {"ok": true, "data": ...}.
+      if (map != null && map['ok'] == true) return map['data'];
+      return map ?? jsonDecode(response.body);
     }
-    String message = 'Request failed (${response.statusCode}).';
-    try {
-      final data = jsonDecode(response.body);
-      if (data is Map<String, dynamic>) {
-        final detail = data['detail'];
-        if (detail is String) message = detail;
-        if (detail is List && detail.isNotEmpty) {
-          message = detail.first['msg']?.toString() ?? message;
-        }
-      }
-    } catch (_) {}
+    var message = 'Request failed (${response.statusCode}).';
+    final msg = map?['message'];
+    if (msg is String && msg.isNotEmpty) message = msg;
     throw ApiException(response.statusCode, message);
   }
 
@@ -121,7 +129,78 @@ class ApiClient {
     return _decode(await _send('PATCH', path, body: body));
   }
 
+  Future<dynamic> put(String path, {Object? body}) async {
+    return _decode(await _send('PUT', path, body: body));
+  }
+
   Future<dynamic> delete(String path) async {
     return _decode(await _send('DELETE', path));
+  }
+
+  /// Uploads a file as multipart form data with the extra [fields].
+  ///
+  /// [onProgress] reports bytes sent as a 0..1 fraction (the upload button
+  /// fills with it). A 401 refreshes the token once and retries, exactly
+  /// like the JSON requests.
+  Future<dynamic> uploadFile(
+    String path, {
+    required String filePath,
+    required String field,
+    Map<String, String> fields = const {},
+    void Function(double progress)? onProgress,
+    bool retry = true,
+  }) async {
+    final request = _ProgressMultipartRequest(
+      'POST',
+      _uri(path),
+      (sent, total) {
+        if (total > 0) {
+          onProgress?.call((sent / total).clamp(0.0, 1.0));
+        }
+      },
+    )
+      ..fields.addAll(fields)
+      ..files.add(await http.MultipartFile.fromPath(field, filePath));
+    final token = await session.readAccessToken();
+    if (token != null) request.headers['Authorization'] = 'Bearer $token';
+    final streamed =
+        await _http.send(request).timeout(const Duration(seconds: 60));
+    final response = await http.Response.fromStream(streamed);
+    if (response.statusCode == 401 && retry && await _refresh()) {
+      return uploadFile(
+        path,
+        filePath: filePath,
+        field: field,
+        fields: fields,
+        onProgress: onProgress,
+        retry: false,
+      );
+    }
+    return _decode(response);
+  }
+}
+
+/// Multipart request that reports how many bytes the HTTP client consumed.
+class _ProgressMultipartRequest extends http.MultipartRequest {
+  _ProgressMultipartRequest(super.method, super.url, this.onProgress);
+
+  final void Function(int sent, int total) onProgress;
+
+  @override
+  http.ByteStream finalize() {
+    final total = contentLength;
+    var sent = 0;
+    final source = super.finalize();
+    return http.ByteStream(
+      source.transform(
+        StreamTransformer<List<int>, List<int>>.fromHandlers(
+          handleData: (List<int> data, EventSink<List<int>> sink) {
+            sent += data.length;
+            onProgress(sent, total);
+            sink.add(data);
+          },
+        ),
+      ),
+    );
   }
 }
