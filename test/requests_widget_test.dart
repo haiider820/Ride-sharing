@@ -55,6 +55,25 @@ RideRequest _request({
       createdAt: DateTime.now(),
     );
 
+/// Stand-in for the real notifier so a widget test can pin the list.
+class _IncomingStub extends IncomingRequestsNotifier {
+  _IncomingStub(this.items);
+
+  final List<RideRequest> items;
+
+  @override
+  Future<List<RideRequest>> build() async => items;
+}
+
+class _SentStub extends SentRequestsNotifier {
+  _SentStub(this.items);
+
+  final List<RideRequest> items;
+
+  @override
+  Future<List<RideRequest>> build() async => items;
+}
+
 Widget _app({
   required DemoRideRepository repo,
   required AppUser me,
@@ -69,8 +88,8 @@ Widget _app({
         notifier.state = me;
         return notifier;
       }),
-      incomingRequestsProvider.overrideWith((ref) => incoming),
-      sentRequestsProvider.overrideWith((ref) => sent),
+      incomingRequestsProvider.overrideWith(() => _IncomingStub(incoming)),
+      sentRequestsProvider.overrideWith(() => _SentStub(sent)),
     ],
     child: HaiderScope.palette(
       palette: CoRidePalette.palette,

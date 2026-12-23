@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:haider_ui/haider_ui.dart';
 
@@ -6,6 +7,7 @@ import '../models/models.dart';
 import '../providers.dart';
 import '../widgets/document_viewer.dart';
 import 'extras.dart' show friendly, money;
+import '../widgets/pill.dart';
 
 /// In-app admin dashboard. Only reachable by an account with the admin
 /// role; every action is re-checked server-side.
@@ -163,7 +165,7 @@ class _UserTile extends ConsumerWidget {
               const HaiderBadge(
                 label: 'Admin',
                 kind: HaiderStatusKind.info,
-                icon: Icons.shield_rounded,
+                icon: CupertinoIcons.shield_fill,
               ),
             ],
             if (user.isDriverVerified) ...[
@@ -171,7 +173,7 @@ class _UserTile extends ConsumerWidget {
               const HaiderBadge(
                 label: 'Driver',
                 kind: HaiderStatusKind.success,
-                icon: Icons.verified_rounded,
+                icon: CupertinoIcons.checkmark_seal_fill,
               ),
             ],
             if (user.isSuspended) ...[
@@ -179,7 +181,7 @@ class _UserTile extends ConsumerWidget {
               const HaiderBadge(
                 label: 'Suspended',
                 kind: HaiderStatusKind.danger,
-                icon: Icons.block_rounded,
+                icon: CupertinoIcons.nosign,
               ),
             ],
           ],
@@ -334,7 +336,7 @@ class _DriverTile extends ConsumerWidget {
                   const HaiderBadge(
                     label: 'Verified',
                     kind: HaiderStatusKind.success,
-                    icon: Icons.verified_rounded,
+                    icon: CupertinoIcons.checkmark_seal_fill,
                   )
                 else
                   HaiderBadge(
@@ -365,9 +367,9 @@ class _DriverTile extends ConsumerWidget {
                 runSpacing: HaiderSpacing.s8,
                 children: [
                   if (driver.idDocumentUrl != null)
-                    HaiderButton.secondary(
+                    Pill.secondary(
                       label: 'View ID',
-                      icon: Icons.badge_rounded,
+                      icon: CupertinoIcons.rosette,
                       expand: false,
                       onPressed: () => openDocument(
                         context,
@@ -376,9 +378,9 @@ class _DriverTile extends ConsumerWidget {
                       ),
                     ),
                   if (driver.licenseDocumentUrl != null)
-                    HaiderButton.secondary(
+                    Pill.secondary(
                       label: 'View licence',
-                      icon: Icons.credit_card_rounded,
+                      icon: CupertinoIcons.creditcard,
                       expand: false,
                       onPressed: () => openDocument(
                         context,
@@ -400,7 +402,7 @@ class _DriverTile extends ConsumerWidget {
               children: [
                 if (driver.driverStatus != DriverStatus.approved)
                   Expanded(
-                    child: HaiderButton(
+                    child: Pill(
                       label: 'Approve',
                       onPressed: () =>
                           _setDriver(context, ref, driver.id, 'approved'),
@@ -411,7 +413,7 @@ class _DriverTile extends ConsumerWidget {
                   const SizedBox(width: HaiderSpacing.s8),
                 if (driver.driverStatus != DriverStatus.rejected)
                   Expanded(
-                    child: HaiderButton.ghost(
+                    child: Pill.ghost(
                       label: 'Reject',
                       onPressed: () =>
                           _setDriver(context, ref, driver.id, 'rejected'),
@@ -590,7 +592,7 @@ class _AdminReports extends ConsumerWidget {
                     Row(
                       children: [
                         Expanded(
-                          child: HaiderButton(
+                          child: Pill(
                             label: 'Resolve',
                             onPressed: () => _resolve(
                                 context, ref, report.id, 'resolved'),
@@ -598,7 +600,7 @@ class _AdminReports extends ConsumerWidget {
                         ),
                         const SizedBox(width: HaiderSpacing.s8),
                         Expanded(
-                          child: HaiderButton.ghost(
+                          child: Pill.ghost(
                             label: 'Dismiss',
                             onPressed: () => _resolve(
                                 context, ref, report.id, 'dismissed'),
@@ -661,7 +663,7 @@ class _AdminSos extends ConsumerWidget {
             return Card(
               child: ListTile(
                 leading: Icon(
-                  event.isResolved ? Icons.check_circle_rounded : Icons.sos_rounded,
+                  event.isResolved ? CupertinoIcons.checkmark_circle_fill : CupertinoIcons.exclamationmark_triangle_fill,
                   color: event.isResolved
                       ? HaiderStatus.of(HaiderStatusKind.success, context.haider)
                       : HaiderStatus.of(HaiderStatusKind.danger, context.haider),
@@ -806,7 +808,7 @@ class _FareFormState extends ConsumerState<_FareForm> {
           ),
           const SizedBox(height: HaiderSpacing.s12),
         ],
-        HaiderButton(
+        Pill(
           label: 'Save fare rules',
           loading: _busy,
           onPressed: _busy ? null : _save,
@@ -958,7 +960,7 @@ class _AdminWithdrawals extends ConsumerWidget {
                               Row(
                                 children: [
                                   Expanded(
-                                    child: HaiderButton(
+                                    child: Pill(
                                       label: 'Approve',
                                       onPressed: () =>
                                           _decide(context, ref, w.id, true),
@@ -966,7 +968,7 @@ class _AdminWithdrawals extends ConsumerWidget {
                                   ),
                                   const SizedBox(width: HaiderSpacing.s8),
                                   Expanded(
-                                    child: HaiderButton.ghost(
+                                    child: Pill.ghost(
                                       label: 'Reject',
                                       onPressed: () =>
                                           _decide(context, ref, w.id, false),

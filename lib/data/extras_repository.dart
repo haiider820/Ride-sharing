@@ -57,6 +57,15 @@ abstract class ExtrasRepository {
   /// Open SOS alerts on a ride you are part of (driver or companion).
   Future<List<SosEvent>> rideSos(String rideStatusId);
 
+  /// Trusted people saved for emergencies (max 5).
+  Future<List<EmergencyContact>> emergencyContacts();
+  Future<EmergencyContact> addEmergencyContact({
+    required String name,
+    required String phone,
+    String relation = '',
+  });
+  Future<void> removeEmergencyContact(String id);
+
   /// The public share view of an SOS trip, polled for live position.
   Future<SosEvent> sosShare(String shareToken);
 
@@ -137,6 +146,7 @@ class DemoExtrasRepository implements ExtrasRepository {
   final List<Payment> _payments = [];
   final List<WithdrawalRequest> _withdrawals = [];
   final List<SosEvent> _sos = [];
+  final List<EmergencyContact> _contacts = [];
   int _seq = 0;
   String _id(String p) =>
       '$p-${++_seq}-${DateTime.now().millisecondsSinceEpoch}';
@@ -435,6 +445,40 @@ class DemoExtrasRepository implements ExtrasRepository {
       .toList();
 
   @override
+  Future<List<EmergencyContact>> emergencyContacts() async =>
+      List.of(_contacts);
+
+  @override
+  Future<EmergencyContact> addEmergencyContact({
+    required String name,
+    required String phone,
+    String relation = '',
+  }) async {
+    if (_contacts.length >= 5) {
+      throw StateError('You can save up to 5 emergency contacts.');
+    }
+    if (name.trim().isEmpty) {
+      throw StateError('Contact name is required.');
+    }
+    if (!RegExp(r'^\+?[0-9][0-9\s\-()]{6,19}$').hasMatch(phone.trim())) {
+      throw StateError('Enter a valid phone number.');
+    }
+    final contact = EmergencyContact(
+      id: _id('contact'),
+      name: name.trim(),
+      phone: phone.trim(),
+      relation: relation.trim(),
+    );
+    _contacts.add(contact);
+    return contact;
+  }
+
+  @override
+  Future<void> removeEmergencyContact(String id) async {
+    _contacts.removeWhere((c) => c.id == id);
+  }
+
+  @override
   Future<SosEvent> sosShare(String shareToken) async {
     for (final e in _sos) {
       if (e.shareToken == shareToken) return e;
@@ -634,6 +678,13 @@ class DemoExtrasRepository implements ExtrasRepository {
 
 // --- API implementation --------------------------------------------------
 
+EmergencyContact _contactFromJson(Map<String, dynamic> json) => EmergencyContact(
+      id: json['id'] as String,
+      name: json['name'] as String,
+      phone: json['phone'] as String,
+      relation: json['relation'] as String? ?? '',
+    );
+
 class ApiExtrasRepository implements ExtrasRepository {
   ApiExtrasRepository(this.client);
 
@@ -788,6 +839,32 @@ class ApiExtrasRepository implements ExtrasRepository {
       query: {'ride_status_id': rideStatusId},
     ) as List;
     return data.map((e) => sosFromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  @override
+  Future<List<EmergencyContact>> emergencyContacts() async {
+    final data = await client.get('/contacts/list.php') as List;
+    return data
+        .map((e) => _contactFromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  @override
+  Future<EmergencyContact> addEmergencyContact({
+    required String name,
+    required String phone,
+    String relation = '',
+  }) async {
+    final data = await client.post(
+      '/contacts/create.php',
+      body: {'name': name, 'phone': phone, 'relation': relation},
+    ) as Map<String, dynamic>;
+    return _contactFromJson(data);
+  }
+
+  @override
+  Future<void> removeEmergencyContact(String id) async {
+    await client.delete('/contacts/delete.php?id=$id');
   }
 
   @override

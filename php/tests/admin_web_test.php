@@ -130,7 +130,7 @@ $sosId = (int) $pdo->lastInsertId();
 check('unauthenticated admin page redirects to login', $code === 302);
 
 [$code, $html] = http('login.php');
-check('login page renders', $code === 200 && str_contains($html, 'CO-Ride Admin'));
+check('login page renders', $code === 200 && str_contains($html, 'Safar Admin'));
 $token = csrf_from($html);
 check('login page has a CSRF token', $token !== '');
 

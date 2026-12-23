@@ -123,6 +123,7 @@ class AppUser {
     this.photoUrl,
     this.city,
     this.bio,
+    this.gender,
     this.isVerified = false,
     this.rating = 0,
     this.ratingCount = 0,
@@ -131,6 +132,7 @@ class AppUser {
     this.isSuspended = false,
     this.isDriverVerified = false,
     this.driverStatus = DriverStatus.none,
+    this.lateCancels = 0,
     this.vehicleType = 'car',
     this.vehicleModel,
     this.licenseNumber,
@@ -152,6 +154,9 @@ class AppUser {
   /// Home city (optional — shown on the profile, not a gating field).
   final String? city;
   final String? bio;
+
+  /// 'male', 'female' or 'other' (asked at sign-up); null when skipped.
+  final String? gender;
   final bool isVerified;
 
   /// Average rating (0 when unrated). Never invented: starts at 0 and
@@ -165,6 +170,10 @@ class AppUser {
   final bool isSuspended;
   final bool isDriverVerified;
   final DriverStatus driverStatus;
+
+  /// How many times this person left an accepted ride inside the last
+  /// three hours before departure. Shown to drivers before accepting.
+  final int lateCancels;
   final String vehicleType;
   final String? vehicleModel;
 
@@ -193,6 +202,7 @@ class AppUser {
     String? photoUrl,
     String? city,
     String? bio,
+    String? gender,
     bool? isVerified,
     double? rating,
     int? ratingCount,
@@ -201,6 +211,7 @@ class AppUser {
     bool? isSuspended,
     bool? isDriverVerified,
     DriverStatus? driverStatus,
+    int? lateCancels,
     String? vehicleType,
     String? vehicleModel,
     String? licenseNumber,
@@ -216,6 +227,7 @@ class AppUser {
         photoUrl: photoUrl ?? this.photoUrl,
         city: city ?? this.city,
         bio: bio ?? this.bio,
+        gender: gender ?? this.gender,
         isVerified: isVerified ?? this.isVerified,
         rating: rating ?? this.rating,
         ratingCount: ratingCount ?? this.ratingCount,
@@ -224,6 +236,7 @@ class AppUser {
         isSuspended: isSuspended ?? this.isSuspended,
         isDriverVerified: isDriverVerified ?? this.isDriverVerified,
         driverStatus: driverStatus ?? this.driverStatus,
+        lateCancels: lateCancels ?? this.lateCancels,
         vehicleType: vehicleType ?? this.vehicleType,
         vehicleModel: vehicleModel ?? this.vehicleModel,
         licenseNumber: licenseNumber ?? this.licenseNumber,
@@ -232,6 +245,21 @@ class AppUser {
         walletBalance: walletBalance ?? this.walletBalance,
         createdAt: createdAt,
       );
+}
+
+/// One-way or a round trip (the driver comes back).
+enum TripType {
+  oneWay('One-way'),
+  twoWay('Round trip');
+
+  const TripType(this.label);
+
+  final String label;
+
+  String get apiName => this == TripType.twoWay ? 'two_way' : 'one_way';
+
+  static TripType fromApi(String? name) =>
+      name == 'two_way' ? TripType.twoWay : TripType.oneWay;
 }
 
 class RideStatus {
@@ -245,6 +273,8 @@ class RideStatus {
     this.destinationLat,
     this.destinationLng,
     required this.departureTime,
+    this.returnTime,
+    this.tripType = TripType.oneWay,
     this.notes = '',
     this.companionLimit = 1,
     this.companionsAccepted = 0,
@@ -279,6 +309,13 @@ class RideStatus {
   final double? destinationLat;
   final double? destinationLng;
   final DateTime departureTime;
+
+  /// When the driver heads back (round trips only).
+  final DateTime? returnTime;
+  final TripType tripType;
+
+  bool get isRoundTrip => tripType == TripType.twoWay;
+
   final String notes;
   final int companionLimit;
   final int companionsAccepted;
@@ -338,6 +375,9 @@ class RideStatus {
     String? originText,
     String? destinationText,
     DateTime? departureTime,
+    DateTime? returnTime,
+    bool clearReturnTime = false,
+    TripType? tripType,
     String? notes,
     int? companionLimit,
     int? companionsAccepted,
@@ -370,6 +410,8 @@ class RideStatus {
         destinationLat: destinationLat ?? this.destinationLat,
         destinationLng: destinationLng ?? this.destinationLng,
         departureTime: departureTime ?? this.departureTime,
+        returnTime: clearReturnTime ? null : (returnTime ?? this.returnTime),
+        tripType: tripType ?? this.tripType,
         notes: notes ?? this.notes,
         companionLimit: companionLimit ?? this.companionLimit,
         companionsAccepted: companionsAccepted ?? this.companionsAccepted,
@@ -404,6 +446,7 @@ class RideRequest {
     this.packageWeightKg,
     this.dropOffContact,
     this.offerFare,
+    this.seats = 1,
     this.expiresAt,
     this.cancelReason,
     this.rideState = RideStatusState.active,
@@ -447,6 +490,9 @@ class RideRequest {
   /// The fare the requester offered, if any.
   final double? offerFare;
 
+  /// How many seats this booking takes (1 for packages).
+  final int seats;
+
   /// Smart-request timer and, if cancelled, why.
   final DateTime? expiresAt;
   final String? cancelReason;
@@ -465,6 +511,7 @@ class RideRequest {
         packageWeightKg: packageWeightKg,
         dropOffContact: dropOffContact,
         offerFare: offerFare,
+        seats: seats,
         expiresAt: expiresAt,
         cancelReason: cancelReason ?? this.cancelReason,
         rideState: rideState,
@@ -526,15 +573,19 @@ class Review {
     required this.rating,
     this.comment = '',
     required this.createdAt,
+    this.reviewer,
   });
 
   final String id;
   final String rideStatusId;
   final String fromUserId;
   final String toUserId;
-  final int rating; // 1–5
+  final int rating; // 1-5
   final String comment;
   final DateTime createdAt;
+
+  /// Who wrote the review (name + photo), when the server sent it.
+  final AppUser? reviewer;
 }
 
 enum ReportReason { harassment, noShow, unsafeBehaviour, spam, fakeProfile, other }
@@ -637,11 +688,15 @@ class Wallet {
   const Wallet({
     required this.balance,
     this.currency = 'PKR',
+    this.commissionDue = 0,
     this.payments = const [],
   });
 
   final double balance;
   final String currency;
+
+  /// Commission the driver still owes CO-Ride on fares received.
+  final double commissionDue;
   final List<Payment> payments;
 }
 
@@ -843,4 +898,140 @@ class TrackedPosition {
   final double lng;
   final DateTime updatedAt;
   final List<TrailPoint> trail;
+}
+
+/// A verified driver who switched driver mode on (with a live position).
+class DriverPresence {
+  const DriverPresence({
+    required this.driver,
+    required this.lat,
+    required this.lng,
+    this.vehicleType = 'car',
+    this.seatsAvailable = 1,
+    this.online = false,
+    this.distanceKm,
+  });
+
+  final AppUser? driver;
+  final double lat;
+  final double lng;
+  final String vehicleType;
+  final int seatsAvailable;
+  final bool online;
+  final double? distanceKm;
+}
+
+/// One driver bid on a ride-now request.
+class HailBid {
+  const HailBid({
+    required this.id,
+    required this.hailId,
+    required this.driver,
+    this.fare,
+    this.message = '',
+    this.status = 'offered',
+    required this.createdAt,
+  });
+
+  final String id;
+  final String hailId;
+  final AppUser? driver;
+  final double? fare;
+  final String message;
+  final String status;
+  final DateTime createdAt;
+}
+
+/// A rider asking for a ride now, with the bids drivers placed on it.
+class HailRequest {
+  const HailRequest({
+    required this.id,
+    required this.rider,
+    required this.originText,
+    required this.destinationText,
+    this.seats = 1,
+    this.offeredFare,
+    this.tripType = TripType.oneWay,
+    this.status = 'searching',
+    required this.createdAt,
+    required this.expiresAt,
+    this.bids = const [],
+    this.distanceKm,
+    this.originLat,
+    this.originLng,
+    this.destinationLat,
+    this.destinationLng,
+    this.fareMin,
+    this.fareMax,
+    this.fareEstimate,
+    this.rideStatusId,
+    this.acceptedFare,
+  });
+
+  final String id;
+  final AppUser? rider;
+  final String originText;
+  final String destinationText;
+  final int seats;
+  final double? offeredFare;
+  final TripType tripType;
+  final String status;
+  final DateTime createdAt;
+  final DateTime expiresAt;
+  final List<HailBid> bids;
+  final double? distanceKm;
+
+  /// Pickup / drop-off points (rounded for drivers until a bid is accepted).
+  final double? originLat;
+  final double? originLng;
+  final double? destinationLat;
+  final double? destinationLng;
+
+  /// Allowed fare band for this distance (set by the server).
+  final double? fareMin;
+  final double? fareMax;
+  final double? fareEstimate;
+  final String? rideStatusId;
+  final double? acceptedFare;
+
+  bool get isSearching => status == 'searching';
+  bool get isMatched => status == 'matched';
+}
+
+/// What accepting a bid produced: a normal ride and its chat.
+class HailMatch {
+  const HailMatch({required this.rideStatusId, required this.chatId});
+
+  final String rideStatusId;
+  final String chatId;
+}
+
+/// A trusted person saved to alert in an emergency.
+class EmergencyContact {
+  const EmergencyContact({
+    required this.id,
+    required this.name,
+    required this.phone,
+    this.relation = '',
+  });
+
+  final String id;
+  final String name;
+  final String phone;
+  final String relation;
+}
+
+/// Server-computed distance and fare band for a route.
+class HailEstimate {
+  const HailEstimate({
+    required this.distanceKm,
+    this.fareMin,
+    this.fareMax,
+    this.fareEstimate,
+  });
+
+  final double distanceKm;
+  final double? fareMin;
+  final double? fareMax;
+  final double? fareEstimate;
 }

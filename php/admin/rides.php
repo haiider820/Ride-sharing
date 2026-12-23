@@ -37,8 +37,7 @@ require __DIR__ . '/includes/header.php';
 <?php if (($_GET['msg'] ?? '') === 'cancelled'): ?><div class="ok">Ride cancelled.</div><?php endif; ?>
 <div class="filters">
   <?php foreach ($allowed as $s): ?>
-    <a class="btn" href="rides.php?status=<?= e($s) ?>"
-       style="<?= $s === $status ? 'border-color:#ff8a3d;font-weight:600' : '' ?>"><?= e(ucfirst($s)) ?></a>
+    <a class="btn <?= $s === $status ? 'on' : '' ?>" href="rides.php?status=<?= e($s) ?>"><?= e(ucfirst($s)) ?></a>
   <?php endforeach; ?>
 </div>
 
@@ -59,7 +58,7 @@ require __DIR__ . '/includes/header.php';
     <td><span class="badge <?= $r['status'] === 'active' ? 'good' : 'muted' ?>"><?= e($r['status']) ?></span></td>
     <td>
       <?php if (!in_array($r['status'], ['cancelled', 'expired'], true)): ?>
-        <form class="inline" method="post" action="rides.php?status=<?= e($status) ?>">
+        <form method="post" action="rides.php?status=<?= e($status) ?>">
           <?= csrf_field() ?>
           <input type="hidden" name="id" value="<?= (int) $r['id'] ?>">
           <button class="danger">Cancel ride</button>

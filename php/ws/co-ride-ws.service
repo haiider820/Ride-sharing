@@ -1,0 +1,23 @@
+[Unit]
+Description=CO-Ride WebSocket fan-out (php/ws/server.php)
+After=network.target mysql.service
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+# php/config.php is shared with the API; the socket only needs the DB and
+# JWT_SECRET. Bind to loopback: Apache terminates TLS on 8446 and proxies
+# /ws here.
+Environment=WS_HOST=127.0.0.1
+Environment=WS_PORT=8447
+ExecStart=/usr/bin/php /var/www/co-ride/ws/server.php
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

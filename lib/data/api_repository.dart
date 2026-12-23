@@ -43,6 +43,7 @@ class ApiAuthRepository implements AuthRepository {
     required String name,
     required String email,
     required String password,
+    String? gender,
   }) async {
     final nameErr = validateDisplayName(name);
     if (nameErr != null) throw StateError(nameErr);
@@ -56,6 +57,7 @@ class ApiAuthRepository implements AuthRepository {
         'name': name.trim(),
         'email': normaliseEmail(email),
         'password': password,
+        if (gender != null) 'gender': gender,
       },
       auth: false,
     ) as Map<String, dynamic>;
@@ -99,6 +101,7 @@ class ApiAuthRepository implements AuthRepository {
       'photo_url': user.photoUrl,
       'city': user.city,
       'bio': user.bio,
+      'gender': user.gender,
     });
     return userFromJson(data as Map<String, dynamic>);
   }
@@ -188,6 +191,7 @@ class ApiRideRepository implements RideRepository {
     double? packageWeightKg,
     String? dropOffContact,
     double? offerFare,
+    int seats = 1,
   }) async {
     final data = await client.post(
       '/requests/create.php',
@@ -201,6 +205,7 @@ class ApiRideRepository implements RideRepository {
           packageWeightKg: packageWeightKg,
           dropOffContact: dropOffContact,
           offerFare: offerFare,
+          seats: seats,
           contentsDeclared: requestType == RequestType.package,
         ),
       },
@@ -240,10 +245,14 @@ class ApiRideRepository implements RideRepository {
   Future<RideRequest> cancelRequest({
     required String requestId,
     required String reason,
+    bool payPenalty = false,
   }) async {
     final data = await client.post(
       '/requests/cancel.php?id=$requestId',
-      body: {'reason': reason},
+      body: {
+        'reason': reason,
+        if (payPenalty) 'pay_penalty': true,
+      },
     );
     return requestFromJson(data as Map<String, dynamic>).request;
   }
@@ -319,6 +328,31 @@ class ApiRideRepository implements RideRepository {
   Future<Set<String>> blockedBy(String userId) async {
     final data = await client.get('/blocks/list.php') as List;
     return data.map((e) => e.toString()).toSet();
+  }
+
+  @override
+  Future<List<AppUser>> favorites(String userId) async {
+    final data = await client.get('/favorites/list.php') as List;
+    return data
+        .map((e) => userFromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  @override
+  Future<bool> toggleFavorite({
+    required String userId,
+    required String targetId,
+  }) async {
+    final current = await favorites(userId);
+    if (current.any((u) => u.id == targetId)) {
+      await client.delete('/favorites/delete.php?favorite_user_id=$targetId');
+      return false;
+    }
+    await client.post(
+      '/favorites/create.php',
+      body: {'favorite_user_id': targetId},
+    );
+    return true;
   }
 
   @override

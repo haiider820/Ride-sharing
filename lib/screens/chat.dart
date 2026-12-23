@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:haider_ui/haider_ui.dart';
 
@@ -22,6 +23,8 @@ class ChatListScreen extends ConsumerWidget {
       child: Scaffold(
         appBar: AppBar(title: const Text('Chats')),
         body: threads.when(
+          skipLoadingOnReload: true,
+          skipLoadingOnRefresh: true,
           loading: () => const Padding(
             padding: EdgeInsets.all(HaiderSpacing.s16),
             child: HaiderSkeletonList(),
@@ -145,7 +148,7 @@ class _ChatRow extends ConsumerWidget {
           subtitle: last == null
               ? '${status.originText} → ${status.destinationText}'
               : last.text,
-          icon: Icons.chat_bubble_rounded,
+          icon: CupertinoIcons.bubble_left_fill,
           trailingText: thread.hasUnread || last == null
               ? null
               : timeAgo(last.timestamp),
@@ -153,7 +156,7 @@ class _ChatRow extends ConsumerWidget {
               ? HaiderBadge(
                   label: '${thread.unreadCount} new',
                   kind: HaiderStatusKind.info,
-                  icon: Icons.mark_chat_unread_rounded,
+                  icon: CupertinoIcons.bubble_left,
                 )
               : null,
           onTap: () => Navigator.pushNamed(
@@ -352,6 +355,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final asyncThread = ref.watch(
       chatThreadForRideProvider(widget.rideStatusId),
     );
+    // Cross-device messages arrive on the poll without a loading flash:
+    // the thread provider swaps its data in once it has been fetched.
+    ref.listen(badgeTickProvider, (_, __) {
+      ref
+          .read(chatThreadForRideProvider(widget.rideStatusId).notifier)
+          .refreshQuietly();
+    });
     final thread = asyncThread.valueOrNull;
     final waiting = asyncThread.isLoading && !asyncThread.hasValue;
     // While the chat is on screen, anything new is read immediately,
@@ -375,7 +385,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           // map is one tap away from the conversation.
           if (thread != null && !thread.isHistory)
             IconButton(
-              icon: const Icon(Icons.map_rounded),
+              icon: const Icon(CupertinoIcons.map),
               tooltip: 'Live map',
               onPressed: _openLiveMap,
             ),
@@ -383,7 +393,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           // block are available mid-conversation.
           if (otherId != null && otherId != me.id)
             IconButton(
-              icon: const Icon(Icons.person_rounded),
+              icon: const Icon(CupertinoIcons.person_fill),
               tooltip: 'View profile',
               onPressed: () => Navigator.push(
                 context,
@@ -558,7 +568,7 @@ class _ChatBody extends StatelessWidget {
                   ),
                   const SizedBox(width: HaiderSpacing.s8),
                   IconButton(
-                    icon: const Icon(Icons.send_rounded),
+                    icon: const Icon(CupertinoIcons.paperplane_fill),
                     tooltip: 'Send',
                     onPressed: onSend,
                   ),

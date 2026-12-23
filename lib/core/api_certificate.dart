@@ -33,12 +33,16 @@ owt3VH0zVGFh85LjrgdXZL3wyQ==
 ''';
 
 /// An HTTP client that pins the CO-Ride API certificate.
-http.Client pinnedHttpClient() {
+http.Client pinnedHttpClient() => IOClient(pinnedIoHttpClient());
+
+/// The raw `dart:io` client with the same pinning, for the WebSocket
+/// channel (which does not go through package:http).
+HttpClient pinnedIoHttpClient() {
   final client = HttpClient();
   client.badCertificateCallback = (cert, host, port) {
     // Only the exact pinned certificate is accepted; everything else
     // keeps the normal system-CA verification.
     return cert.pem.trim() == apiCertificatePem.trim();
   };
-  return IOClient(client);
+  return client;
 }

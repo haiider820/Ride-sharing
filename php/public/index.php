@@ -1,5 +1,10 @@
 <?php
-/** Landing page for the CO-Ride backend host (no details exposed). */
+/**
+ * Landing page for the Safar backend host.
+ *
+ * The directory index may resolve to index.php before index.html, so this
+ * entry point serves the real landing page instead of a placeholder.
+ */
 declare(strict_types=1);
-header('Content-Type: text/plain; charset=utf-8');
-echo "CO-Ride backend\n";
+header('Content-Type: text/html; charset=utf-8');
+readfile(__DIR__ . '/index.html');

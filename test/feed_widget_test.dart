@@ -65,8 +65,9 @@ void main() {
     await tester.pumpWidget(_app(repo: repo, user: incomplete));
     await tester.pumpAndSettle();
     expect(find.text('Post a status (locked)'), findsOneWidget);
+    expect(find.text('Finish your profile'), findsOneWidget);
     expect(
-      find.textContaining('Browsing preview'),
+      find.textContaining('Add a name, city, photo and bio'),
       findsOneWidget,
     );
   });

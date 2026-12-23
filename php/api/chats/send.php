@@ -48,5 +48,15 @@ if ((int) $chat['user_a_id'] === (int) $user['id']) {
 } else {
     q('UPDATE chats SET read_b_msg = ? WHERE id = ?', [$mid, $id]);
 }
+publish_event(
+    'chat:' . $id,
+    'chat.message',
+    [
+        'chat_id' => $id,
+        'message_id' => $mid,
+        'sender_id' => (int) $user['id'],
+    ],
+    [(int) $chat['user_a_id'], (int) $chat['user_b_id']]
+);
 $message = fetch_one('SELECT * FROM chat_messages WHERE id = ?', [$mid]);
 json_success(message_out($message), 201);

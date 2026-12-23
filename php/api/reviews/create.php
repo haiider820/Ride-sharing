@@ -74,4 +74,4 @@ try {
 }
 
 $review = fetch_one('SELECT * FROM reviews WHERE id = ?', [$id]);
-json_success(review_out($review), 201);
+json_success(review_out($review, $user), 201);

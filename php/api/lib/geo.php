@@ -40,6 +40,7 @@ function nominatim_search(string $query, int $limit = 5): array
         'q' => $query,
         'format' => 'jsonv2',
         'limit' => $limit,
+        'countrycodes' => 'pk',
     ]);
     $ch = curl_init($url);
     curl_setopt_array($ch, [
@@ -62,7 +63,11 @@ function nominatim_search(string $query, int $limit = 5): array
         'display_name' => (string) ($p['display_name'] ?? ''),
         'lat' => (float) ($p['lat'] ?? 0),
         'lon' => (float) ($p['lon'] ?? 0),
-    ], $data);
+    ], array_values(array_filter($data, static function (array $p): bool {
+        $lat = (float) ($p['lat'] ?? 0);
+        $lon = (float) ($p['lon'] ?? 0);
+        return $lat !== 0.0 && $lon !== 0.0 && in_pakistan($lat, $lon);
+    })));
 }
 
 /**
@@ -73,6 +78,9 @@ function nominatim_search(string $query, int $limit = 5): array
  */
 function nominatim_reverse(float $lat, float $lon): ?array
 {
+    if (!in_pakistan($lat, $lon)) {
+        return null;
+    }
     static $lastCall = 0.0;
     $wait = 1.0 - (microtime(true) - $lastCall);
     if ($wait > 0) {

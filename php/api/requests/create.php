@@ -19,8 +19,16 @@ if ($status === null) {
 if ((int) $status['user_id'] === (int) $user['id']) {
     json_error('validation', 'You cannot request your own status.', 400);
 }
-if (!in_array(effective_status($status), ['active', 'matched'], true)
-    || (int) $status['companions_accepted'] >= (int) $status['companion_limit']) {
+$type = (string) ($body['request_type'] ?? 'companion');
+if (!in_array($type, ['companion', 'package'], true)) {
+    json_error('validation', 'Invalid request type.', 422);
+}
+// A package goes in the boot, so it does not need a free passenger seat;
+// only a companion does.
+$openStates = $type === 'package' ? ['active', 'matched', 'full'] : ['active', 'matched'];
+if (!in_array(effective_status($status), $openStates, true)
+    || ($type === 'companion'
+        && (int) $status['companions_accepted'] >= (int) $status['companion_limit'])) {
     json_error('closed', 'This status is no longer open.', 400);
 }
 if (blocked_pair_exists((int) $user['id'], (int) $status['user_id'])) {
@@ -34,14 +42,19 @@ $duplicate = fetch_one(
 if ($duplicate !== null) {
     json_error('duplicate', 'You already have a pending request for this ride.', 409);
 }
+// An accepted seat is final: never let the same companion bid again on the
+// same ride (which would double-book them and confuse the seat count).
+$alreadyAccepted = fetch_one(
+    "SELECT id FROM ride_requests
+     WHERE ride_status_id = ? AND requester_id = ? AND status = 'accepted'",
+    [$statusId, (int) $user['id']]
+);
+if ($alreadyAccepted !== null) {
+    json_error('already_joined', 'You are already on this ride.', 409);
+}
 // One ride at a time: an active ride or request elsewhere blocks joining.
 if (($blocked = active_participation((int) $user['id'])) !== null) {
     json_error('already_active', $blocked, 409);
-}
-
-$type = (string) ($body['request_type'] ?? 'companion');
-if (!in_array($type, ['companion', 'package'], true)) {
-    json_error('validation', 'Invalid request type.', 422);
 }
 
 $expiresAt = min(strtotime('+24 hours'), strtotime((string) $status['departure_time']));
@@ -60,8 +73,23 @@ $data = [
     'request_type' => $type,
     'message' => sanitise_free_text((string) ($body['message'] ?? ''), 300),
     'offer_fare' => $offer,
+    'seats' => 1,
     'expires_at' => date('Y-m-d H:i:s', $expiresAt),
 ];
+
+// How many seats this companion wants. The poster's seat count is the
+// hard cap here; accept re-checks what is actually left.
+if ($type === 'companion') {
+    $seats = (int) ($body['seats'] ?? 1);
+    if ($seats < 1 || $seats > (int) $status['companion_limit']) {
+        json_error(
+            'validation',
+            'Seats must be between 1 and ' . (int) $status['companion_limit'] . '.',
+            422
+        );
+    }
+    $data['seats'] = $seats;
+}
 
 if ($type === 'package') {
     if (!(int) $status['accepts_package']) {
@@ -92,5 +120,11 @@ if ($type === 'package') {
 }
 
 $id = insert_row('ride_requests', $data);
+publish_event(
+    'ride:' . $statusId,
+    'request.created',
+    ['request_id' => $id, 'ride_status_id' => $statusId],
+    [(int) $status['user_id']]
+);
 $request = fetch_one('SELECT * FROM ride_requests WHERE id = ?', [$id]);
 json_success(request_payload($request, $user), 201);

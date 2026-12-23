@@ -79,11 +79,33 @@ flutter run
 ```
 
 Without configuration the app runs on a seeded demo backend, so the whole
-UI works with no server. To use the real API, pass its URL at build time:
+UI works with no server. **Demo data lives only inside that one app
+process**: two phones will never see each other's rides. In this mode the
+home screen shows a "Demo mode" chip and startup logs `DEMO mode`, so it
+cannot be mistaken for a live build.
+
+To use the real API, pass the server URL at build time. Never use
+`localhost` for a phone: on a phone, `localhost` is the phone itself.
 
 ```sh
-flutter run --dart-define=API_BASE_URL=http://localhost:8000
+# Android emulator talking to the API on the same computer:
+flutter run --dart-define=API_BASE_URL=http://10.0.2.2:8000
+
+# A real server (note the /api suffix used by the PHP API):
+flutter run --dart-define=API_BASE_URL=https://your-server.example.com/api
 ```
+
+For a release APK that two phones will use together:
+
+```sh
+flutter build apk --release --split-per-abi \
+  --dart-define=API_BASE_URL=https://your-server.example.com/api
+```
+
+Both phones must show no "Demo mode" chip (or log `API mode`) before any
+cross-device test. The app polls every 8 seconds while it is in the
+foreground, so a ride, request, acceptance, chat message or review made on
+one phone appears on the other without a manual refresh.
 
 ## Running the backend
 
@@ -144,6 +166,9 @@ sky blue as the accent on a deep slate-indigo background.
 Passwords are stored as bcrypt hashes and sessions live in secure storage.
 Contact details are masked for other users, and the server enforces every
 permission (profile gate, ownership, blocks, rate limits, admin role)
-rather than trusting the client. Uploaded documents are readable only by
-their owner or an admin, withdrawals require an admin decision, and no
-secrets are committed to the repository.
+rather than trusting the client. Rate limits are shared in MySQL
+(`rate_limits`): 3 statuses/day, 5 requests/hour, 60 chat messages/hour,
+20 place lookups/hour, 5 SOS alerts/hour and 10 login attempts per 15
+minutes, so reinstalling the app cannot reset them. Uploaded documents are
+readable only by their owner or an admin, withdrawals require an admin
+decision, and no secrets are committed to the repository.

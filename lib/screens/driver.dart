@@ -1,4 +1,5 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:haider_ui/haider_ui.dart';
 import 'package:image_picker/image_picker.dart';
@@ -8,6 +9,7 @@ import '../providers.dart';
 import '../widgets/document_viewer.dart';
 import '../widgets/upload_fill_button.dart';
 import 'extras.dart' show friendly, money;
+import '../widgets/pill.dart';
 
 /// Driver onboarding and verification status.
 class DriverScreen extends ConsumerWidget {
@@ -39,7 +41,7 @@ class DriverScreen extends ConsumerWidget {
                   children: [
                     Row(
                       children: [
-                        Icon(Icons.badge_rounded, color: p.primary),
+                        Icon(CupertinoIcons.rosette, color: p.primary),
                         const SizedBox(width: HaiderSpacing.s8),
                         Expanded(
                           child: Text('Verification',
@@ -53,7 +55,7 @@ class DriverScreen extends ConsumerWidget {
                             DriverStatus.rejected => HaiderStatusKind.danger,
                             DriverStatus.none => HaiderStatusKind.neutral,
                           },
-                          icon: Icons.verified_user_rounded,
+                          icon: CupertinoIcons.checkmark_shield_fill,
                         ),
                       ],
                     ),
@@ -85,9 +87,9 @@ class DriverScreen extends ConsumerWidget {
                 ],
               ),
               const SizedBox(height: HaiderSpacing.s16),
-              HaiderButton(
+              Pill(
                 label: 'Open earnings dashboard',
-                icon: Icons.bar_chart_rounded,
+                icon: CupertinoIcons.chart_bar,
                 onPressed: () => Navigator.pushNamed(context, '/earnings'),
               ),
             ] else if (d.driverStatus == DriverStatus.pending) ...[
@@ -296,7 +298,7 @@ class _DriverApplyFormState extends ConsumerState<_DriverApplyForm> {
           label: _idDocUrl == null
               ? 'Upload ID document'
               : 'ID document uploaded â€” replace',
-          icon: Icons.badge_rounded,
+          icon: CupertinoIcons.rosette,
           progress: _idProgress,
           onPressed:
               _idProgress == null ? () => _uploadDocument('driver_id') : null,
@@ -306,7 +308,7 @@ class _DriverApplyFormState extends ConsumerState<_DriverApplyForm> {
           label: _licenceDocUrl == null
               ? 'Upload licence document'
               : 'Licence document uploaded â€” replace',
-          icon: Icons.credit_card_rounded,
+          icon: CupertinoIcons.creditcard,
           progress: _licenceProgress,
           onPressed: _licenceProgress == null
               ? () => _uploadDocument('driver_licence')
@@ -327,7 +329,7 @@ class _DriverApplyFormState extends ConsumerState<_DriverApplyForm> {
           ),
         ],
         const SizedBox(height: HaiderSpacing.s16),
-        HaiderButton(
+        Pill(
           label: widget.existing.driverStatus == DriverStatus.rejected
               ? 'Re-apply'
               : 'Submit application',
@@ -363,7 +365,7 @@ class _PendingReviewCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(Icons.hourglass_top_rounded, color: p.primary),
+                Icon(CupertinoIcons.clock, color: p.primary),
                 const SizedBox(width: HaiderSpacing.s8),
                 Expanded(
                   child: Text('Application submitted',
@@ -374,7 +376,7 @@ class _PendingReviewCard extends StatelessWidget {
             const SizedBox(height: HaiderSpacing.s8),
             Text(
               'Your documents are with the safety team. You can keep using '
-              'CO-Ride while the review is in progress.',
+              'Safar while the review is in progress.',
               style: HaiderText.small.copyWith(color: p.inkMuted),
             ),
             if (idDocumentUrl != null || licenseDocumentUrl != null) ...[
@@ -387,9 +389,9 @@ class _PendingReviewCard extends StatelessWidget {
                 runSpacing: HaiderSpacing.s8,
                 children: [
                   if (idDocumentUrl != null)
-                    HaiderButton.secondary(
+                    Pill.secondary(
                       label: 'View ID document',
-                      icon: Icons.badge_rounded,
+                      icon: CupertinoIcons.rosette,
                       expand: false,
                       onPressed: () => openDocument(
                         context,
@@ -398,9 +400,9 @@ class _PendingReviewCard extends StatelessWidget {
                       ),
                     ),
                   if (licenseDocumentUrl != null)
-                    HaiderButton.secondary(
+                    Pill.secondary(
                       label: 'View licence',
-                      icon: Icons.credit_card_rounded,
+                      icon: CupertinoIcons.creditcard,
                       expand: false,
                       onPressed: () => openDocument(
                         context,
@@ -412,9 +414,9 @@ class _PendingReviewCard extends StatelessWidget {
               ),
             ],
             const SizedBox(height: HaiderSpacing.s12),
-            HaiderButton.ghost(
+            Pill.ghost(
               label: 'Refresh review status',
-              icon: Icons.refresh_rounded,
+              icon: CupertinoIcons.arrow_clockwise,
               onPressed: onRefresh,
             ),
           ],
@@ -455,13 +457,13 @@ class EarningsScreen extends ConsumerWidget {
               child: Column(
                 children: [
                   ListTile(
-                    leading: Icon(Icons.route_rounded, color: p.primary),
+                    leading: Icon(CupertinoIcons.arrow_branch, color: p.primary),
                     title: const Text('Trips completed'),
                     trailing: Text('${e.tripsCompleted}',
                         style: HaiderText.section),
                   ),
                   ListTile(
-                    leading: Icon(Icons.percent_rounded, color: p.primary),
+                    leading: Icon(CupertinoIcons.percent, color: p.primary),
                     title: const Text('Commission paid'),
                     trailing: Text(money(e.commissionPaid),
                         style: HaiderText.section),
@@ -481,7 +483,7 @@ class EarningsScreen extends ConsumerWidget {
               ...e.recent.map(
                 (payment) => Card(
                   child: ListTile(
-                    leading: Icon(Icons.receipt_long_rounded, color: p.primary),
+                    leading: Icon(CupertinoIcons.doc_text, color: p.primary),
                     title: Text(money(payment.total)),
                     subtitle: Text(
                       '${payment.method.label} Â· commission ${money(payment.commission)}',

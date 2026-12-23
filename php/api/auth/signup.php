@@ -27,10 +27,16 @@ if (fetch_one('SELECT id FROM users WHERE email = ?', [$email]) !== null) {
     json_error('email_taken', 'An account with this email already exists.', 409);
 }
 
+$gender = (string) ($body['gender'] ?? '');
+if ($gender !== '' && !in_array($gender, ['male', 'female', 'other'], true)) {
+    json_error('validation', 'Invalid gender.', 422);
+}
+
 $id = insert_row('users', [
     'name' => $name,
     'email' => $email,
     'password_hash' => password_hash($password, PASSWORD_BCRYPT),
+    'gender' => $gender !== '' ? $gender : null,
 ]);
 $user = fetch_one('SELECT * FROM users WHERE id = ?', [$id]);
 

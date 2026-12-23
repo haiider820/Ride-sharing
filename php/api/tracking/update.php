@@ -17,6 +17,7 @@ $lng = (float) ($body['lng'] ?? 999);
 if ($lat < -90 || $lat > 90 || $lng < -180 || $lng > 180) {
     json_error('validation', 'Invalid coordinates.', 422);
 }
+require_pakistan($lat, $lng);
 
 $ride = fetch_one('SELECT * FROM ride_statuses WHERE id = ?', [$rideId]);
 if ($ride === null) {

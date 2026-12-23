@@ -12,4 +12,9 @@ $rows = fetch_all(
     'SELECT * FROM reviews WHERE to_user_id = ? ORDER BY created_at DESC LIMIT 100',
     [$id]
 );
-json_success(array_map('review_out', $rows));
+$out = [];
+foreach ($rows as $row) {
+    $reviewer = fetch_one('SELECT * FROM users WHERE id = ?', [(int) $row['from_user_id']]);
+    $out[] = review_out($row, $reviewer);
+}
+json_success($out);

@@ -21,6 +21,7 @@ abstract class AuthRepository {
     required String name,
     required String email,
     required String password,
+    String? gender,
   });
 
   Future<AppUser?> currentUser();
@@ -59,6 +60,7 @@ abstract class RideRepository {
     double? packageWeightKg,
     String? dropOffContact,
     double? offerFare,
+    int seats = 1,
   });
   Future<List<RideRequest>> incomingRequests(String userId);
   Future<List<RideRequest>> sentRequests(String userId);
@@ -70,6 +72,9 @@ abstract class RideRepository {
   Future<RideRequest> cancelRequest({
     required String requestId,
     required String reason,
+    /// Inside 3 hours of departure: pay the 20% fee instead of being
+    /// marked as a last-minute opt-out.
+    bool payPenalty = false,
   });
 
   /// The poster removes an accepted companion (wrong person accepted by
@@ -87,6 +92,15 @@ abstract class RideRepository {
   Future<void> unblockUser(String blockerId, String blockedId);
   Future<Set<String>> blockedBy(String userId);
   Future<Set<String>> blockedMe(String userId);
+
+  /// People marked as favourite rider/driver, newest first.
+  Future<List<AppUser>> favorites(String userId);
+
+  /// Adds or removes [targetId]; returns true when it is now a favourite.
+  Future<bool> toggleFavorite({
+    required String userId,
+    required String targetId,
+  });
 }
 
 abstract class ChatRepository {
@@ -226,6 +240,8 @@ class DemoRideRepository implements RideRepository {
       destinationLat: clean.destinationLat,
       destinationLng: clean.destinationLng,
       departureTime: clean.departureTime,
+      returnTime: clean.isRoundTrip ? clean.returnTime : null,
+      tripType: clean.tripType,
       notes: clean.notes,
       companionLimit: clean.companionLimit,
       companionsAccepted: 0,
@@ -264,6 +280,9 @@ class DemoRideRepository implements RideRepository {
       originText: status.originText.trim(),
       destinationText: status.destinationText.trim(),
       departureTime: status.departureTime,
+      returnTime: status.isRoundTrip ? status.returnTime : null,
+      clearReturnTime: !status.isRoundTrip,
+      tripType: status.tripType,
       notes: sanitiseFreeText(status.notes),
       companionLimit: status.companionLimit,
       genderPreference: status.genderPreference,
@@ -316,6 +335,7 @@ class DemoRideRepository implements RideRepository {
     double? packageWeightKg,
     String? dropOffContact,
     double? offerFare,
+    int seats = 1,
   }) async {
     // PROFILE GATING (repository level): an incomplete profile cannot
     // request either. The poster sees the request type (passenger or
@@ -350,6 +370,11 @@ class DemoRideRepository implements RideRepository {
       throw StateError('This status is no longer open.');
     }
     if (status.isFull) throw StateError('No spots left on this status.');
+    final wanted = requestType == RequestType.package ? 1 : seats;
+    if (wanted < 1 || wanted > status.spotsLeft) {
+      throw StateError(
+          'Only ${status.spotsLeft} seat${status.spotsLeft == 1 ? '' : 's'} left on this status.');
+    }
     final msgErr = validateRequestMessage(message);
     if (msgErr != null) throw StateError(msgErr);
     if (!_requestLimiter(requesterId).tryTake()) {
@@ -377,6 +402,7 @@ class DemoRideRepository implements RideRepository {
           ? null
           : sanitiseFreeText(dropOffContact, maxLength: 60),
       offerFare: offerFare,
+      seats: wanted,
       createdAt: DateTime.now(),
     );
     requests[req.id] = req;
@@ -426,9 +452,13 @@ class DemoRideRepository implements RideRepository {
         throw StateError('This status is no longer open.');
       }
       if (status.isFull) throw StateError('No spots left on this status.');
+      final seats = req.requestType == RequestType.package ? 1 : req.seats;
+      if (status.companionsAccepted + seats > status.companionLimit) {
+        throw StateError('Not enough seats left on this status.');
+      }
       final updated = status.copyWith(
-        companionsAccepted: status.companionsAccepted + 1,
-        state: status.companionsAccepted + 1 >= status.companionLimit
+        companionsAccepted: status.companionsAccepted + seats,
+        state: status.companionsAccepted + seats >= status.companionLimit
             ? RideStatusState.full
             : RideStatusState.matched,
       );
@@ -445,6 +475,7 @@ class DemoRideRepository implements RideRepository {
   Future<RideRequest> cancelRequest({
     required String requestId,
     required String reason,
+    bool payPenalty = false,
   }) async {
     final req = requests[requestId];
     if (req == null) throw StateError('Request not found.');
@@ -456,7 +487,8 @@ class DemoRideRepository implements RideRepository {
       // Leaving frees the seat and reopens the ride, like the server does.
       final status = statuses[req.rideStatusId];
       if (status != null) {
-        final left = status.companionsAccepted - 1;
+        final left = status.companionsAccepted -
+            (req.requestType == RequestType.package ? 1 : req.seats);
         statuses[status.id] = status.copyWith(
           companionsAccepted: left < 0 ? 0 : left,
           state: left <= 0 ? RideStatusState.active : RideStatusState.matched,
@@ -480,7 +512,8 @@ class DemoRideRepository implements RideRepository {
     }
     final status = statuses[req.rideStatusId];
     if (status != null) {
-      final left = status.companionsAccepted - 1;
+      final left = status.companionsAccepted -
+          (req.requestType == RequestType.package ? 1 : req.seats);
       statuses[status.id] = status.copyWith(
         companionsAccepted: left < 0 ? 0 : left,
         state: left <= 0 ? RideStatusState.active : RideStatusState.matched,
@@ -531,6 +564,7 @@ class DemoRideRepository implements RideRepository {
       rating: review.rating,
       comment: sanitiseFreeText(review.comment, maxLength: 300),
       createdAt: DateTime.now(),
+      reviewer: users[review.fromUserId],
     );
     reviews.putIfAbsent(review.toUserId, () => []).add(saved);
     final target = users[review.toUserId];
@@ -547,7 +581,22 @@ class DemoRideRepository implements RideRepository {
 
   @override
   Future<List<Review>> reviewsForUser(String userId) async =>
-      List.of(reviews[userId] ?? []);
+      (reviews[userId] ?? const <Review>[])
+          .map(
+            (r) => r.reviewer != null
+                ? r
+                : Review(
+                    id: r.id,
+                    rideStatusId: r.rideStatusId,
+                    fromUserId: r.fromUserId,
+                    toUserId: r.toUserId,
+                    rating: r.rating,
+                    comment: r.comment,
+                    createdAt: r.createdAt,
+                    reviewer: users[r.fromUserId],
+                  ),
+          )
+          .toList();
 
   @override
   Future<void> reportUser(Report report) async {
@@ -568,6 +617,28 @@ class DemoRideRepository implements RideRepository {
   @override
   Future<Set<String>> blockedBy(String userId) async =>
       Set.of(_blocks[userId] ?? {});
+
+  final Map<String, Set<String>> _favorites = {};
+
+  @override
+  Future<List<AppUser>> favorites(String userId) async {
+    final ids = _favorites[userId] ?? const <String>{};
+    return ids.map((id) => users[id]).whereType<AppUser>().toList();
+  }
+
+  @override
+  Future<bool> toggleFavorite({
+    required String userId,
+    required String targetId,
+  }) async {
+    if (userId == targetId) {
+      throw StateError('You cannot favourite yourself.');
+    }
+    final set = _favorites.putIfAbsent(userId, () => <String>{});
+    if (set.remove(targetId)) return false;
+    set.add(targetId);
+    return true;
+  }
 
   @override
   Future<Set<String>> blockedMe(String userId) async {

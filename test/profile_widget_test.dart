@@ -7,6 +7,7 @@ import 'package:co_ride/screens/profile.dart';
 import 'package:co_ride/theme/co_ride_theme.dart';
 import 'package:co_ride/widgets/common.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:haider_ui/haider_ui.dart';
@@ -59,7 +60,7 @@ void main() {
     // Identity and its inline actions stay.
     expect(find.text('CO-Ride Admin'), findsOneWidget);
     expect(find.text('Edit profile'), findsOneWidget);
-    expect(find.byIcon(Icons.settings_rounded), findsOneWidget);
+    expect(find.byIcon(CupertinoIcons.gear), findsOneWidget);
   });
 
   testWidgets('rider profile shows avatar first, photo upload and a reviews button',

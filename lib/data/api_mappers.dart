@@ -11,6 +11,7 @@ AppUser userFromJson(Map<String, dynamic> json) => AppUser(
       photoUrl: json['photo_url'] as String?,
       city: json['city'] as String?,
       bio: json['bio'] as String?,
+      gender: json['gender'] as String?,
       isVerified: json['is_verified'] as bool? ?? false,
       rating: (json['rating'] as num?)?.toDouble() ?? 0,
       ratingCount: json['rating_count'] as int? ?? 0,
@@ -22,6 +23,7 @@ AppUser userFromJson(Map<String, dynamic> json) => AppUser(
         (s) => s.name == json['driver_status'],
         orElse: () => DriverStatus.none,
       ),
+      lateCancels: json['late_cancels'] as int? ?? 0,
       vehicleType: json['vehicle_type'] as String? ?? 'car',
       vehicleModel: json['vehicle_model'] as String?,
       licenseNumber: json['license_number'] as String?,
@@ -44,6 +46,10 @@ AppUser userFromJson(Map<String, dynamic> json) => AppUser(
       destinationLat: (json['destination_lat'] as num?)?.toDouble(),
       destinationLng: (json['destination_lng'] as num?)?.toDouble(),
       departureTime: DateTime.parse(json['departure_time'] as String),
+      returnTime: json['return_time'] == null
+          ? null
+          : DateTime.tryParse(json['return_time'] as String),
+      tripType: TripType.fromApi(json['trip_type'] as String?),
       notes: json['notes'] as String? ?? '',
       companionLimit: json['companion_limit'] as int? ?? 1,
       companionsAccepted: json['companions_accepted'] as int? ?? 0,
@@ -99,6 +105,7 @@ AppUser userFromJson(Map<String, dynamic> json) => AppUser(
       packageWeightKg: (json['package_weight'] as num?)?.toDouble(),
       dropOffContact: json['dropoff_contact'] as String?,
       offerFare: (json['offer_fare'] as num?)?.toDouble(),
+      seats: (json['seats'] as num?)?.toInt() ?? 1,
       expiresAt: json['expires_at'] == null
           ? null
           : DateTime.parse(json['expires_at'] as String),
@@ -131,6 +138,9 @@ Review reviewFromJson(Map<String, dynamic> json) => Review(
       rating: json['rating'] as int,
       comment: json['comment'] as String? ?? '',
       createdAt: DateTime.parse(json['created_at'] as String),
+      reviewer: json['reviewer'] == null
+          ? null
+          : userFromJson(json['reviewer'] as Map<String, dynamic>),
     );
 
 Map<String, dynamic> statusToJson(RideStatus status) => {
@@ -141,6 +151,9 @@ Map<String, dynamic> statusToJson(RideStatus status) => {
       if (status.destinationLat != null) 'destination_lat': status.destinationLat,
       if (status.destinationLng != null) 'destination_lng': status.destinationLng,
       'departure_time': status.departureTime.toIso8601String(),
+      'trip_type': status.tripType.apiName,
+      if (status.returnTime != null)
+        'return_time': status.returnTime!.toIso8601String(),
       'notes': status.notes,
       'companion_limit': status.companionLimit,
       'gender_preference': status.genderPreference.name,
@@ -163,6 +176,7 @@ Map<String, dynamic> requestToJson({
   double? packageWeightKg,
   String? dropOffContact,
   double? offerFare,
+  int seats = 1,
   bool contentsDeclared = false,
 }) =>
     {
@@ -173,6 +187,7 @@ Map<String, dynamic> requestToJson({
       if (packageWeightKg != null) 'package_weight': packageWeightKg,
       if (dropOffContact != null) 'dropoff_contact': dropOffContact,
       if (offerFare != null) 'offer_fare': offerFare,
+      if (requestType == RequestType.companion) 'seats': seats,
       'contents_declared': contentsDeclared,
     };
 
@@ -211,6 +226,7 @@ Payment paymentFromJson(Map<String, dynamic> json) => Payment(
 Wallet walletFromJson(Map<String, dynamic> json) => Wallet(
       balance: (json['balance'] as num?)?.toDouble() ?? 0,
       currency: json['currency'] as String? ?? 'PKR',
+      commissionDue: (json['commission_due'] as num?)?.toDouble() ?? 0,
       payments: (json['payments'] as List?)
               ?.map((e) => paymentFromJson(e as Map<String, dynamic>))
               .toList() ??

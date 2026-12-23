@@ -47,32 +47,91 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sign in · CO-Ride Admin</title>
+<title>Sign in · Safar Admin</title>
+<link rel="icon" href="/brand/safar_icon.png">
 <style>
-body { margin:0; font-family:system-ui,'Segoe UI',Roboto,Arial,sans-serif; background:#f4f5f7; color:#1c2333; }
-.login-wrap { min-height:100vh; display:flex; align-items:center; justify-content:center; }
-.login { width:360px; background:#fff; border:1px solid #e5e7eb; border-radius:14px; padding:28px; }
-.login h1 { font-size:20px; margin:0 0 6px; }
-.login p { color:#6b7280; font-size:13px; margin:0 0 10px; }
-.login label { display:block; font-size:13px; color:#6b7280; margin:14px 0 4px; }
-.login input { width:100%; box-sizing:border-box; font:inherit; padding:9px 10px; border:1px solid #e5e7eb; border-radius:8px; }
-.login button { width:100%; margin-top:20px; padding:10px; font:inherit; font-weight:600; border:0; border-radius:8px; background:#ff8a3d; color:#fff; cursor:pointer; }
-.err { background:#fee2e2; color:#b91c1c; padding:9px 12px; border-radius:8px; margin-top:14px; font-size:14px; }
+:root { --bg:#f5f5f7; --card:#fff; --ink:#1c1c1e; --muted:#55555a; --line:#e4e4e9;
+        --line-2:#d8d8de; --brand:#1c1c1e; --brand-strong:#000; --bronze:#c79a4b;
+        --bad:#b42318; --bad-bg:#fef3f2; }
+* { box-sizing:border-box; }
+body { margin:0; font-family:system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;
+       background:radial-gradient(900px 460px at 12% -10%, #f4ecdd 0%, transparent 60%),
+                  radial-gradient(800px 460px at 112% 110%, #eeeeF2 0%, transparent 55%), var(--bg);
+       color:var(--ink); font-size:14px; line-height:1.5; -webkit-font-smoothing:antialiased; }
+.login-wrap { min-height:100vh; display:flex; align-items:center; justify-content:center; padding:20px; }
+.login { width:390px; max-width:100%; background:var(--card); border:1px solid var(--line);
+         border-radius:20px; padding:30px; box-shadow:0 12px 32px rgba(16,24,40,.10); }
+.login .mark { height:34px; width:auto; margin-bottom:18px; display:block; }
+.login h1 { font-size:20px; margin:0 0 4px; font-weight:650; letter-spacing:-.01em; }
+.login .sub { color:var(--muted); font-size:13px; margin:0 0 18px; }
+.login label { display:block; font-size:12.5px; font-weight:600; margin:14px 0 6px; }
+.login input { width:100%; font:inherit; font-size:14px; height:40px; padding:0 12px;
+               border:1px solid var(--line-2); border-radius:10px; background:#fff; color:var(--ink);
+               box-shadow:0 1px 2px rgba(16,24,40,.04); transition:border-color .12s, box-shadow .12s; }
+.login input::placeholder { color:#98a2b3; }
+.login .pw { position: relative; }
+.login .pw input { padding-right: 58px; }
+.login .eye {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: auto;
+  height: 30px;
+  margin: 0;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.login .eye:hover { color: var(--ink); background: transparent; }
+.login input:focus { outline:none; border-color:var(--brand); box-shadow:0 0 0 3px rgba(28,28,30,.14); }
+.login button { width:100%; margin-top:20px; height:42px; font:inherit; font-size:14px; font-weight:600;
+                border:0; border-radius:999px; background:var(--brand); color:#fff; cursor:pointer;
+                box-shadow:0 1px 2px rgba(16,24,40,.18); transition:background .12s; }
+.login button:hover { background:var(--brand-strong); }
+.login button:focus-visible { outline:none; box-shadow:0 0 0 3px rgba(199,154,75,.4); }
+.login .foot { margin-top:16px; font-size:12px; color:var(--muted); text-align:center; }
+.err { display:flex; gap:8px; background:var(--bad-bg); color:var(--bad); border:1px solid #fecdca;
+       padding:10px 13px; border-radius:9px; margin-bottom:6px; font-size:13.5px; }
+.err::before { content:'!'; font-weight:700; }
 </style>
 </head>
 <body>
 <div class="login-wrap">
   <form class="login" method="post" action="login.php">
-    <h1>CO-Ride Admin</h1>
-    <p>Staff sign-in. Admin accounts only.</p>
-    <?php if ($error !== ''): ?><div class="err"><?= e($error) ?></div><?php endif; ?>
+    <img class="mark" src="/brand/safar_wordmark_dark.png" alt="Safar" />
+    <h1>Safar Admin</h1>
+    <p class="sub">Staff sign-in. Admin accounts only.</p>
+    <?php if ($error !== ''): ?><div class="err" role="alert"><?= e($error) ?></div><?php endif; ?>
     <?= csrf_field() ?>
     <label for="email">Email</label>
-    <input id="email" type="email" name="email" autocomplete="username" required>
+    <input id="email" type="email" name="email" placeholder="you@co-ride.app"
+           autocomplete="username" required autofocus>
     <label for="password">Password</label>
-    <input id="password" type="password" name="password" autocomplete="current-password" required>
+    <div class="pw">
+      <input id="password" type="password" name="password" placeholder="Your password"
+             autocomplete="current-password" required>
+      <button type="button" class="eye" id="eye" aria-label="Show password">Show</button>
+    </div>
     <button type="submit">Sign in</button>
+    <div class="foot">Authorised staff only · actions are logged</div>
   </form>
 </div>
+<script>
+  const pw = document.getElementById('password');
+  const eye = document.getElementById('eye');
+  eye.addEventListener('click', () => {
+    const show = pw.type === 'password';
+    pw.type = show ? 'text' : 'password';
+    eye.textContent = show ? 'Hide' : 'Show';
+    eye.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+  });
+</script>
 </body>
 </html>

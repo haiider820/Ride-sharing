@@ -47,10 +47,10 @@ require __DIR__ . '/includes/header.php';
     <td class="muted"><?= e($ev['created_at']) ?></td>
     <td>
       <?php if ($ev['status'] !== 'resolved'): ?>
-        <form class="inline" method="post" action="sos.php">
+        <form method="post" action="sos.php">
           <?= csrf_field() ?>
           <input type="hidden" name="id" value="<?= (int) $ev['id'] ?>">
-          <button class="primary">Resolve</button>
+          <button class="primary">Resolve SOS</button>
         </form>
       <?php endif; ?>
     </td>

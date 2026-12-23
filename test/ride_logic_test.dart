@@ -2,6 +2,7 @@ import 'package:co_ride/data/api_mappers.dart';
 import 'package:co_ride/data/demo_seed.dart';
 import 'package:co_ride/data/repositories.dart';
 import 'package:co_ride/models/models.dart';
+import 'package:co_ride/widgets/driver_gate.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 AppUser testUser(String id, String name, {String? city}) => AppUser(
@@ -106,6 +107,54 @@ void main() {
       final after = await repo.getStatus(status.id);
       expect(after!.spotsLeft, 1);
       expect(after.effectiveStateAt(DateTime.now()), RideStatusState.active);
+    });
+
+    test('a booking of several seats takes and frees all of them', () async {
+      final repo = DemoRideRepository();
+      final poster = testUser('u-a', 'Ayesha');
+      final rider = testUser('u-b', 'Bilal');
+      repo.users[poster.id] = poster;
+      repo.users[rider.id] = rider;
+      final status = await repo.postStatus(draft(userId: poster.id, limit: 3));
+
+      final req = await repo.requestToJoin(
+        rideStatusId: status.id,
+        requesterId: rider.id,
+        seats: 2,
+      );
+      expect(req.seats, 2);
+
+      await repo.respondToRequest(
+        requestId: req.id,
+        posterId: poster.id,
+        accept: true,
+      );
+      final after = await repo.getStatus(status.id);
+      expect(after!.companionsAccepted, 2);
+      expect(after.spotsLeft, 1);
+
+      await repo.cancelRequest(requestId: req.id, reason: 'done');
+      final freed = await repo.getStatus(status.id);
+      expect(freed!.companionsAccepted, 0);
+      expect(freed.spotsLeft, 3);
+      expect(freed.effectiveStateAt(DateTime.now()), RideStatusState.active);
+    });
+
+    test('a booking cannot take more seats than are left', () async {
+      final repo = DemoRideRepository();
+      final poster = testUser('u-a', 'Ayesha');
+      final rider = testUser('u-b', 'Bilal');
+      repo.users[poster.id] = poster;
+      repo.users[rider.id] = rider;
+      final status = await repo.postStatus(draft(userId: poster.id, limit: 2));
+      expect(
+        () => repo.requestToJoin(
+          rideStatusId: status.id,
+          requesterId: rider.id,
+          seats: 3,
+        ),
+        throwsStateError,
+      );
     });
   });
 
@@ -507,17 +556,69 @@ void main() {
         'requester_id': 'u-b',
         'status': 'accepted',
         'offer_fare': 900,
+        'seats': 2,
         'created_at': '2026-01-01T10:00:00',
         'ride_status': {'id': 's-1', 'status': 'completed'},
       }).request;
       expect(parsed.rideState, RideStatusState.completed);
       expect(parsed.isHistory, isTrue);
       expect(parsed.offerFare, 900);
+      expect(parsed.seats, 2);
     });
   });
 
-  group('reviews', () {
-    test('one review per ride per reviewer, only for matched rides', () async {
+  group('driver gate', () {
+    test('only approved driver accounts can post rides', () {
+      final user = testUser('u-1', 'Ayesha');
+      expect(driverCanPost(user), isFalse);
+      expect(driverCanPost(user.copyWith(isDriverVerified: true)), isTrue);
+      expect(
+        driverCanPost(user.copyWith(driverStatus: DriverStatus.approved)),
+        isTrue,
+      );
+      expect(
+        driverCanPost(user.copyWith(driverStatus: DriverStatus.pending)),
+        isFalse,
+      );
+      expect(driverCanPost(null), isFalse);
+    });
+  });
+
+  group('favourites', () {    test('toggle adds then removes a favourite', () async {
+      final repo = DemoRideRepository();
+      final me = testUser('u-me', 'Me');
+      final other = testUser('u-other', 'Other');
+      repo.users[me.id] = me;
+      repo.users[other.id] = other;
+
+      expect(await repo.favorites(me.id), isEmpty);
+      expect(
+        await repo.toggleFavorite(userId: me.id, targetId: other.id),
+        isTrue,
+      );
+      expect(
+        (await repo.favorites(me.id)).map((u) => u.id).toList(),
+        [other.id],
+      );
+      expect(
+        await repo.toggleFavorite(userId: me.id, targetId: other.id),
+        isFalse,
+      );
+      expect(await repo.favorites(me.id), isEmpty);
+    });
+
+    test('you cannot favourite yourself', () async {
+      final repo = DemoRideRepository();
+      final me = testUser('u-me', 'Me');
+      repo.users[me.id] = me;
+      expect(
+        () => repo.toggleFavorite(userId: me.id, targetId: me.id),
+        throwsStateError,
+      );
+    });
+  });
+
+  group('reviews', () {    test('one review per ride per reviewer, only for matched rides', () async {
       final repo = DemoRideRepository();
       final poster = testUser('u-a', 'Ayesha');
       final rider = testUser('u-b', 'Bilal');

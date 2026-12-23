@@ -23,11 +23,13 @@ function payment_out(array $p): array
     ];
 }
 
-function wallet_out(array $user, array $payments): array
+function wallet_out(array $user, array $payments, float $commissionDue = 0): array
 {
     return [
         'balance' => round((float) $user['wallet_balance'], 2),
         'currency' => CURRENCY,
+        // 15% of every fare received is owed to the platform.
+        'commission_due' => round($commissionDue, 2),
         'payments' => array_map('payment_out', $payments),
     ];
 }

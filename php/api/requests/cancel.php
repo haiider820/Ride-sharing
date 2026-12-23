@@ -33,18 +33,75 @@ if ($request['status'] === 'accepted') {
     if ($ride === null || in_array($ride['status'], ['completed', 'cancelled', 'expired'], true)) {
         json_error('closed', 'This ride is already over.', 400);
     }
+
+    // Last-minute opt-out policy: inside 3 hours of departure, leaving
+    // either pays a 20% fee to the driver or marks the profile so other
+    // drivers can see the person bailed at the last moment.
+    $late = strtotime((string) $ride['departure_time']) - time() < 3 * 3600;
+    $fare = (float) ($request['offer_fare'] ?? $ride['asked_fare'] ?? $ride['estimated_fare'] ?? 0);
+    $penalty = $late ? round($fare * 0.2, 2) : 0.0;
+    $payPenalty = $late && !empty($body['pay_penalty']);
+
     db()->beginTransaction();
     try {
-        q(
-            "UPDATE ride_statuses
-             SET status = CASE WHEN companions_accepted <= 1 THEN 'active' ELSE 'matched' END,
-                 companions_accepted = GREATEST(companions_accepted - 1, 0)
-             WHERE id = ?",
-            [(int) $ride['id']]
-        );
+        if ($late) {
+            if ($payPenalty) {
+                $wallet = fetch_one(
+                    'SELECT wallet_balance FROM users WHERE id = ? FOR UPDATE',
+                    [(int) $user['id']]
+                );
+                if ((float) $wallet['wallet_balance'] < $penalty) {
+                    db()->rollBack();
+                    json_error(
+                        'validation',
+                        'Not enough wallet balance for the late cancellation fee (Rs '
+                        . number_format($penalty, 0) . ').',
+                        400
+                    );
+                }
+                q(
+                    'UPDATE users SET wallet_balance = wallet_balance - ? WHERE id = ?',
+                    [$penalty, (int) $user['id']]
+                );
+                insert_row('payments', [
+                    'ride_status_id' => (int) $ride['id'],
+                    'payer_id' => (int) $user['id'],
+                    'payee_id' => (int) $ride['user_id'],
+                    'amount' => $penalty,
+                    'commission' => 0,
+                    'method' => 'wallet',
+                    'status' => 'paid',
+                    'reference' => 'LATE-' . strtoupper(bin2hex(random_bytes(4))),
+                ]);
+            } else {
+                q(
+                    'UPDATE users SET late_cancels = late_cancels + 1 WHERE id = ?',
+                    [(int) $user['id']]
+                );
+            }
+        }
+        // Only a companion occupied a seat; a package never did. A booking
+        // of several seats frees all of them.
+        if ($request['request_type'] === 'companion') {
+            $seats = max(1, (int) $request['seats']);
+            q(
+                "UPDATE ride_statuses
+                 SET status = CASE WHEN companions_accepted <= ? THEN 'active' ELSE 'matched' END,
+                     companions_accepted = GREATEST(companions_accepted - ?, 0)
+                 WHERE id = ?",
+                [$seats, $seats, (int) $ride['id']]
+            );
+        }
         q(
             "UPDATE ride_requests SET status = 'cancelled', cancel_reason = ? WHERE id = ?",
-            [$reason !== '' ? $reason : 'Left the ride', $id]
+            [
+                $late
+                    ? ($payPenalty
+                        ? 'Left late - cancellation fee paid'
+                        : 'Left the ride at the last moment')
+                    : ($reason !== '' ? $reason : 'Left the ride'),
+                $id,
+            ]
         );
         db()->commit();
     } catch (Throwable $e) {
@@ -53,6 +110,12 @@ if ($request['status'] === 'accepted') {
         }
         throw $e;
     }
+    $request = fetch_one('SELECT * FROM ride_requests WHERE id = ?', [$id]);
+    $out = request_payload($request, $user);
+    $out['late_cancel'] = $late;
+    $out['late_penalty'] = $penalty;
+    $out['late_penalty_paid'] = $payPenalty;
+    json_success($out);
 } else {
     q(
         "UPDATE ride_requests SET status = 'cancelled', cancel_reason = ? WHERE id = ?",

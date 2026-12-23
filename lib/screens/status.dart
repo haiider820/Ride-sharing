@@ -1,17 +1,19 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
+import 'package:flutter/cupertino.dart'
+    show CupertinoIcons, CupertinoSlidingSegmentedControl;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:haider_ui/haider_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
-import '../core/fare_split.dart';
 import '../models/models.dart';
 import '../providers.dart';
 import '../widgets/common.dart';
+import '../widgets/driver_gate.dart';
+import '../widgets/ride_offers.dart';
 import '../widgets/ride_sos.dart';
 import 'profile.dart';
+import '../widgets/pill.dart';
 
 /// Status detail (work screen). Poster info, rating, verification badge,
 /// spots left, Request to Join. Phone stays masked; the exact pickup
@@ -38,6 +40,46 @@ class _StatusDetailScreenState extends ConsumerState<StatusDetailScreen> {
   bool _sending = false;
   bool _sent = false;
   bool _overduePrompted = false;
+
+  /// Seats this companion wants to book (clamped to the ride's free seats).
+  int _seats = 1;
+
+  /// The offer field mirrors ride price × seats until the companion types
+  /// their own number; after that it stays theirs.
+  bool _fareAuto = true;
+  bool _farePrefilled = false;
+  bool _settingFare = false;
+
+  void _setFare(double value) {
+    _settingFare = true;
+    _offerFare.text = value.toStringAsFixed(0);
+    _settingFare = false;
+  }
+
+  void _onFareTyped() {
+    if (!_settingFare) _fareAuto = false;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _offerFare.addListener(_onFareTyped);
+  }
+
+  /// The declined request whose fare was already copied into the offer field
+  /// (so a rebuild never overwrites what the companion typed).
+  String? _prefilledFrom;
+
+  void _prefillDeclinedOffer(RideRequest request) {
+    if (_prefilledFrom == request.id) return;
+    _prefilledFrom = request.id;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_offerFare.text.trim().isEmpty && request.offerFare != null) {
+        _offerFare.text = request.offerFare!.toStringAsFixed(0);
+      }
+    });
+  }
 
   /// A posted ride whose departure has passed but that is still open is a
   /// limbo entry: the driver must be asked to complete, cancel or expire it
@@ -93,6 +135,10 @@ class _StatusDetailScreenState extends ConsumerState<StatusDetailScreen> {
         ref.invalidate(feedProvider);
         bumpRefresh(ref);
         if (!mounted) return;
+        if (action == 'complete') {
+          await offerGoOnlineAfterRide(context, ref);
+          if (!mounted) return;
+        }
         HaiderToast.show(
           context,
           action == 'complete' ? 'Ride completed' : 'Ride cancelled',
@@ -137,6 +183,8 @@ class _StatusDetailScreenState extends ConsumerState<StatusDetailScreen> {
       await ref.read(rideRepoProvider).completeStatus(status.id, status.userId);
       ref.invalidate(feedProvider);
       bumpRefresh(ref);
+      if (!mounted) return;
+      await offerGoOnlineAfterRide(context, ref);
       if (mounted) {
         HaiderToast.show(context, 'Ride completed',
             kind: HaiderStatusKind.success);
@@ -155,6 +203,7 @@ class _StatusDetailScreenState extends ConsumerState<StatusDetailScreen> {
 
   @override
   void dispose() {
+    _offerFare.removeListener(_onFareTyped);
     _message.dispose();
     _pkgDesc.dispose();
     _pkgWeight.dispose();
@@ -176,6 +225,13 @@ class _StatusDetailScreenState extends ConsumerState<StatusDetailScreen> {
       if (_requestType == RequestType.package && !_contentsDeclared) {
         throw StateError('Confirm the package declaration before requesting.');
       }
+      // Seats are a companion concept only; a package is one item. The offer
+      // field is the total for the booking (prefilled as ride price × seats
+      // and kept in sync by the seat stepper).
+      final int seats = _requestType == RequestType.package
+          ? 1
+          : _seats.clamp(1, status.spotsLeft < 1 ? 1 : status.spotsLeft);
+      final double? offer = double.tryParse(_offerFare.text.trim());
       await ref
           .read(rideRepoProvider)
           .requestToJoin(
@@ -183,6 +239,7 @@ class _StatusDetailScreenState extends ConsumerState<StatusDetailScreen> {
             requesterId: me.id,
             message: _message.text,
             requestType: _requestType,
+            seats: seats,
             packageDescription: _requestType == RequestType.package
                 ? _pkgDesc.text
                 : null,
@@ -195,7 +252,7 @@ class _StatusDetailScreenState extends ConsumerState<StatusDetailScreen> {
                     _dropOffContact.text.trim().isNotEmpty
                 ? _dropOffContact.text
                 : null,
-            offerFare: double.tryParse(_offerFare.text.trim()),
+            offerFare: offer,
           );
       bumpRefresh(ref);
       setState(() => _sent = true);
@@ -213,14 +270,33 @@ class _StatusDetailScreenState extends ConsumerState<StatusDetailScreen> {
     }
   }
 
+  /// Review the booking (seats, fare, route) before anything is sent.
+  Future<void> _confirmAndRequest(RideStatus status) async {
+    final int seats = _requestType == RequestType.package
+        ? 1
+        : (_seats < 1
+            ? 1
+            : (_seats > status.spotsLeft
+                ? (status.spotsLeft < 1 ? 1 : status.spotsLeft)
+                : _seats));
+    final ok = await showBookingSummary(
+      context,
+      status: status,
+      seats: seats,
+      totalOffer: double.tryParse(_offerFare.text.trim()),
+      requestType: _requestType,
+    );
+    if (ok == true && mounted) await _request(status);
+  }
+
   void _shareTrip(RideStatus status, AppUser poster) {
     // Share trip details with a trusted contact: destination + time +
     // poster name only. No live location, no tracking, no phone.
     Share.share(
       'I am travelling with ${poster.name} from ${status.originText} '
       'to ${status.destinationText} on ${formatDeparture(status.departureTime)}. '
-      'Shared from CO-Ride.',
-      subject: 'My CO-Ride trip',
+      'Shared from Safar.',
+      subject: 'My Safar trip',
     );
   }
 
@@ -287,18 +363,31 @@ class _StatusDetailScreenState extends ConsumerState<StatusDetailScreen> {
   Widget build(BuildContext context) {
     final repo = ref.watch(rideRepoProvider);
     final me = ref.watch(authProvider);
+    final statusId = widget.statusId;
+    final statusAsync = ref.watch(rideStatusProvider(statusId));
+    final posterId = statusAsync.valueOrNull?.userId;
+    // The poll asks the detail provider to re-read quietly: new data lands
+    // without replacing the screen with a skeleton.
+    ref.listen(badgeTickProvider, (_, __) {
+      ref.read(rideStatusProvider(statusId).notifier).refreshQuietly();
+      if (posterId != null) {
+        ref.read(userProfileProvider(posterId).notifier).refreshQuietly();
+      }
+    });
     return Scaffold(
       appBar: AppBar(title: const Text('Trip status')),
-      body: FutureBuilder<RideStatus?>(
-        future: repo.getStatus(widget.statusId),
-        builder: (context, snap) {
-          if (snap.connectionState == ConnectionState.waiting) {
-            return const Padding(
-              padding: EdgeInsets.all(HaiderSpacing.s16),
-              child: HaiderSkeleton.card(),
-            );
-          }
-          final status = snap.data;
+      body: statusAsync.when(
+        skipLoadingOnReload: true,
+        skipLoadingOnRefresh: true,
+        loading: () => const Padding(
+          padding: EdgeInsets.all(HaiderSpacing.s16),
+          child: HaiderSkeleton.card(),
+        ),
+        error: (_, __) => HaiderErrorState(
+          message: 'This status no longer exists.',
+          onRetry: () => ref.invalidate(rideStatusProvider(statusId)),
+        ),
+        data: (status) {
           if (status == null) {
             return HaiderErrorState(
               message: 'This status no longer exists.',
@@ -308,27 +397,57 @@ class _StatusDetailScreenState extends ConsumerState<StatusDetailScreen> {
           final effective = status.effectiveStateAt(DateTime.now());
           final isMine = me?.id == status.userId;
           if (isMine) _maybePromptOverdue(status, ref);
-          return FutureBuilder<AppUser?>(
-            future: repo.getUser(status.userId),
-            builder: (context, userSnap) {
-              final poster = userSnap.data;
-              if (poster == null) {
-                return const Padding(
-                  padding: EdgeInsets.all(HaiderSpacing.s16),
-                  child: HaiderSkeleton.card(),
-                );
-              }
+          final poster = ref.watch(userProfileProvider(status.userId)).valueOrNull;
+          if (poster == null) {
+            return const Padding(
+              padding: EdgeInsets.all(HaiderSpacing.s16),
+              child: HaiderSkeleton.card(),
+            );
+          }
               // The agreed fare: what the companion offered, else the
               // poster's asking fare, else the server estimate.
+              final myRequests =
+                  ref.watch(sentRequestsProvider).valueOrNull ??
+                      const <RideRequest>[];
               RideRequest? acceptedRequest;
-              for (final request
-                  in ref.watch(sentRequestsProvider).valueOrNull ??
-                      const <RideRequest>[]) {
-                if (request.rideStatusId == status.id &&
-                    request.status == RequestState.accepted) {
-                  acceptedRequest = request;
-                  break;
+              RideRequest? latestMine;
+              for (final request in myRequests) {
+                if (request.rideStatusId != status.id) continue;
+                if (latestMine == null ||
+                    request.createdAt.isAfter(latestMine.createdAt)) {
+                  latestMine = request;
                 }
+                if (request.status == RequestState.accepted) {
+                  acceptedRequest = request;
+                }
+              }
+              // The badge follows the real request, not the local "sent"
+              // flag: it turns into Accepted (or back into the form after a
+              // decline) as soon as the poster answers.
+              final waiting = latestMine != null
+                  ? latestMine.status == RequestState.pending
+                  : _sent;
+              final joined = latestMine?.status == RequestState.accepted;
+              final declined = latestMine != null &&
+                  (latestMine.status == RequestState.declined ||
+                      latestMine.status == RequestState.expired ||
+                      latestMine.status == RequestState.cancelled);
+              if (declined) _prefillDeclinedOffer(latestMine);
+              final maxSeats = status.spotsLeft < 1 ? 1 : status.spotsLeft;
+              final seats = _seats < 1
+                  ? 1
+                  : (_seats > maxSeats ? maxSeats : _seats);
+              // The ride's own price is the starting bid: fill the offer
+              // with price × seats once, unless the companion already typed.
+              final rideSeatPrice = status.askedFare ?? status.estimatedFare;
+              if (!isMine &&
+                  rideSeatPrice != null &&
+                  !_farePrefilled &&
+                  _offerFare.text.trim().isEmpty) {
+                _farePrefilled = true;
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) _setFare(rideSeatPrice * seats);
+                });
               }
               final agreedFare =
                   acceptedRequest?.offerFare ??
@@ -351,7 +470,17 @@ class _StatusDetailScreenState extends ConsumerState<StatusDetailScreen> {
                 poster: poster,
                 isMine: isMine,
                 profileComplete: me?.isProfileComplete ?? false,
-                sent: _sent,
+                sent: waiting,
+                joined: joined,
+                declined: declined,
+                seats: seats,
+                onSeatsChanged: (n) {
+                  setState(() => _seats = n);
+                  if (_fareAuto && rideSeatPrice != null) {
+                    _setFare(rideSeatPrice * n);
+                  }
+                },
+                bookedSeats: latestMine?.seats ?? 1,
                 sending: _sending,
                 error: _error,
                 messageController: _message,
@@ -368,7 +497,7 @@ class _StatusDetailScreenState extends ConsumerState<StatusDetailScreen> {
                 onPkgSizeChanged: (s) => setState(() => _pkgSize = s),
                 onContentsDeclaredChanged: (v) =>
                     setState(() => _contentsDeclared = v),
-                onRequest: () => _request(status),
+                onRequest: () => _confirmAndRequest(status),
                 onShare: () => _shareTrip(status, poster),
                 onMap: () => Navigator.pushNamed(
                   context,
@@ -394,13 +523,9 @@ class _StatusDetailScreenState extends ConsumerState<StatusDetailScreen> {
                   arguments: (
                     status.id,
                     poster.id,
-                    agreedFare == null
-                        ? null
-                        : suggestedFareShare(
-                            fare: agreedFare,
-                            fareSplit: status.fareSplit,
-                            companionsAccepted: status.companionsAccepted,
-                          ),
+                    // What the companion offered (else the asking fare or
+                    // estimate) - the exact amount, never a split share.
+                    agreedFare,
                   ),
                 ),
                 onSos: () => _raiseSos(status),
@@ -409,13 +534,10 @@ class _StatusDetailScreenState extends ConsumerState<StatusDetailScreen> {
                     Navigator.pushNamed(context, '/post', arguments: status),
                 onCancel: () async {
                   await repo.cancelStatus(status.id, status.userId);
-                  ref.invalidate(feedProvider);
                   bumpRefresh(ref);
                   if (context.mounted) Navigator.pop(context);
                 },
               );
-            },
-          );
         },
       ),
     );
@@ -430,6 +552,11 @@ class _DetailBody extends StatelessWidget {
     required this.isMine,
     required this.profileComplete,
     required this.sent,
+    required this.joined,
+    required this.declined,
+    required this.seats,
+    required this.onSeatsChanged,
+    this.bookedSeats = 1,
     required this.sending,
     required this.error,
     required this.messageController,
@@ -461,7 +588,22 @@ class _DetailBody extends StatelessWidget {
   final AppUser poster;
   final bool isMine;
   final bool profileComplete;
+
+  /// A request of mine is still pending on this ride.
   final bool sent;
+
+  /// A request of mine was accepted: I am on the ride.
+  final bool joined;
+
+  /// My last request here was declined / expired: it can be sent again.
+  final bool declined;
+
+  /// Seats this booking wants, and how the stepper changes it.
+  final int seats;
+  final ValueChanged<int> onSeatsChanged;
+
+  /// Seats in my accepted booking (shown in the accepted badge).
+  final int bookedSeats;
   final bool sending;
   final String? error;
   final TextEditingController messageController;
@@ -490,7 +632,11 @@ class _DetailBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.haider;
-    final open = effective == RideStatusState.active && !status.isFull;
+    // A matched ride with free seats still takes requests - only a full or
+    // ended ride is closed (the server allows requests on matched rides).
+    final open = (effective == RideStatusState.active ||
+            effective == RideStatusState.matched) &&
+        !status.isFull;
     return SafeArea(
       child: ListView(
         padding: const EdgeInsets.all(HaiderSpacing.s16),
@@ -500,7 +646,7 @@ class _DetailBody extends StatelessWidget {
           HaiderBadge(
             label: 'Status: ${effective.label}',
             kind: open ? HaiderStatusKind.success : HaiderStatusKind.neutral,
-            icon: open ? Icons.check_circle_rounded : Icons.info_rounded,
+            icon: open ? CupertinoIcons.checkmark_circle_fill : CupertinoIcons.info_circle,
           ),
           const SizedBox(height: HaiderSpacing.s12),
           // The facts a companion needs before joining, always visible:
@@ -513,13 +659,21 @@ class _DetailBody extends StatelessWidget {
                 HaiderBadge(
                   label: '${status.distanceKm!.toStringAsFixed(1)} km',
                   kind: HaiderStatusKind.neutral,
-                  icon: Icons.straighten_rounded,
+                  icon: CupertinoIcons.resize_h,
                 ),
               HaiderBadge(
                 label: formatDeparture(status.departureTime),
                 kind: HaiderStatusKind.neutral,
-                icon: Icons.schedule_rounded,
+                icon: CupertinoIcons.clock,
               ),
+              if (status.isRoundTrip)
+                HaiderBadge(
+                  label: status.returnTime == null
+                      ? 'Round trip'
+                      : 'Returns ${formatDeparture(status.returnTime!)}',
+                  kind: HaiderStatusKind.info,
+                  icon: CupertinoIcons.arrow_uturn_left,
+                ),
               HaiderBadge(
                 label: status.spotsLeft > 0
                     ? '${status.spotsLeft} seat${status.spotsLeft == 1 ? '' : 's'} left'
@@ -527,40 +681,42 @@ class _DetailBody extends StatelessWidget {
                 kind: status.spotsLeft > 0
                     ? HaiderStatusKind.success
                     : HaiderStatusKind.neutral,
-                icon: Icons.event_seat_rounded,
+                icon: CupertinoIcons.person_fill,
               ),
               if (status.fareSplit)
                 HaiderBadge(
                   label: 'Fare split',
                   kind: HaiderStatusKind.info,
-                  icon: Icons.call_split_rounded,
+                  icon: CupertinoIcons.arrow_branch,
                 ),
             ],
           ),
           const SizedBox(height: HaiderSpacing.s16),
+          // The price is the anchor of the deal: show it before the
+          // poster card and the safety banner, not buried below them.
+          if (status.askedFare != null || status.estimatedFare != null) ...[
+            _RideFareCard(status: status, onFare: onFare),
+            const SizedBox(height: HaiderSpacing.s16),
+          ],
           _PosterRow(poster: poster, onShare: onShare),
           const SizedBox(height: HaiderSpacing.s16),
           RideSosBanner(rideStatusId: status.id),
-          if (status.askedFare != null || status.estimatedFare != null) ...[
-            const SizedBox(height: HaiderSpacing.s16),
-            _RideFareCard(status: status, onFare: onFare),
-          ],
           const SizedBox(height: HaiderSpacing.s16),
           Row(
             children: [
               Expanded(
-                child: HaiderButton.secondary(
+                child: Pill.secondary(
                   label: 'Live map',
-                  icon: Icons.map_rounded,
+                  icon: CupertinoIcons.map,
                   onPressed: onMap,
                 ),
               ),
               if (canPay) ...[
                 const SizedBox(width: HaiderSpacing.s8),
                 Expanded(
-                  child: HaiderButton(
+                  child: Pill(
                     label: 'Pay fare',
-                    icon: Icons.payments_rounded,
+                    icon: CupertinoIcons.creditcard,
                     onPressed: onPay,
                   ),
                 ),
@@ -574,42 +730,52 @@ class _DetailBody extends StatelessWidget {
               child: HaiderBadge(
                 label: 'Paid — payment is final',
                 kind: HaiderStatusKind.success,
-                icon: Icons.check_circle_rounded,
+                icon: CupertinoIcons.checkmark_circle_fill,
               ),
             ),
           ],
           const SizedBox(height: HaiderSpacing.s8),
-          Row(
-            children: [
-              Expanded(
-                child: HaiderButton.secondary(
-                  label: 'Fare estimate',
-                  icon: Icons.calculate_rounded,
-                  onPressed: onFare,
-                ),
-              ),
-              const SizedBox(width: HaiderSpacing.s8),
-              Expanded(
-                child: HaiderButton.danger(
-                  label: 'Emergency SOS',
-                  icon: Icons.sos_rounded,
-                  onPressed: onSos,
-                ),
-              ),
-            ],
-          ),
+          // SOS is only for people actually on the ride: until a companion
+          // is accepted there is nobody to alert, so the button stays hidden
+          // (it appears the moment a request is accepted).
+          if (effective == RideStatusState.active ||
+              (status.companionsAccepted > 0 && !effective.isHistory))
+            Row(
+              children: [
+                // Once a companion is matched the fare is settled between the
+                // two of them; the estimate is only useful before that.
+                if (effective == RideStatusState.active) ...[
+                  Expanded(
+                    child: Pill.secondary(
+                      label: 'Fare estimate',
+                      icon: CupertinoIcons.plus_slash_minus,
+                      onPressed: onFare,
+                    ),
+                  ),
+                  const SizedBox(width: HaiderSpacing.s8),
+                ],
+                if (status.companionsAccepted > 0 && !effective.isHistory)
+                  Expanded(
+                    child: Pill.danger(
+                      label: 'Emergency SOS',
+                      icon: CupertinoIcons.exclamationmark_triangle_fill,
+                      onPressed: onSos,
+                    ),
+                  ),
+              ],
+            ),
           if (!isMine && effective.isHistory) ...[
             const SizedBox(height: HaiderSpacing.s16),
             _ReviewAction(rideId: status.id, toUserId: poster.id),
           ],
-          if (!isMine && open && !sent) ...[
+          if (!isMine && open && !sent && !joined) ...[
             const SizedBox(height: HaiderSpacing.s24),
             // PROFILE GATING (UI level): locked until the profile is
             // complete; the repository enforces the same rule.
             if (!profileComplete) ...[
-              HaiderButton(
+              Pill(
                 label: 'Request to join (locked)',
-                icon: Icons.lock_rounded,
+                icon: CupertinoIcons.lock_fill,
                 onPressed: () {
                   HaiderToast.show(
                     context,
@@ -626,15 +792,34 @@ class _DetailBody extends StatelessWidget {
                   style: HaiderText.label.copyWith(color: p.ink),
                 ),
                 const SizedBox(height: HaiderSpacing.s8),
-                Wrap(
-                  spacing: HaiderSpacing.s8,
-                  children: RequestType.values.map((t) {
-                    return HaiderChoiceChip(
-                      label: t.label,
-                      selected: requestType == t,
-                      onSelected: (_) => onRequestTypeChanged(t),
-                    );
-                  }).toList(),
+                CupertinoSlidingSegmentedControl<RequestType>(
+                  groupValue: requestType,
+                  backgroundColor: p.surfaceHigh,
+                  thumbColor: p.surface,
+                  children: {
+                    for (final t in RequestType.values)
+                      t: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        child: Text(
+                          t.label,
+                          style: HaiderText.small.copyWith(
+                            color: p.ink,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                  },
+                  onValueChanged: (t) {
+                    if (t != null) onRequestTypeChanged(t);
+                  },
+                ),
+                const SizedBox(height: HaiderSpacing.s16),
+              ],
+              if (requestType == RequestType.companion) ...[
+                _SeatStepper(
+                  seats: seats,
+                  max: status.spotsLeft < 1 ? 1 : status.spotsLeft,
+                  onChanged: onSeatsChanged,
                 ),
                 const SizedBox(height: HaiderSpacing.s16),
               ],
@@ -652,15 +837,26 @@ class _DetailBody extends StatelessWidget {
                   controller: pkgDescController,
                 ),
                 const SizedBox(height: HaiderSpacing.s16),
-                Wrap(
-                  spacing: HaiderSpacing.s8,
-                  children: PackageSize.values.map((s) {
-                    return HaiderChoiceChip(
-                      label: s.label,
-                      selected: pkgSize == s,
-                      onSelected: (_) => onPkgSizeChanged(s),
-                    );
-                  }).toList(),
+                CupertinoSlidingSegmentedControl<PackageSize>(
+                  groupValue: pkgSize,
+                  backgroundColor: p.surfaceHigh,
+                  thumbColor: p.surface,
+                  children: {
+                    for (final s in PackageSize.values)
+                      s: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        child: Text(
+                          s.label,
+                          style: HaiderText.small.copyWith(
+                            color: p.ink,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                  },
+                  onValueChanged: (s) {
+                    if (s != null) onPkgSizeChanged(s);
+                  },
                 ),
                 const SizedBox(height: HaiderSpacing.s16),
                 HaiderTextField(
@@ -696,12 +892,14 @@ class _DetailBody extends StatelessWidget {
               ),
               const SizedBox(height: HaiderSpacing.s12),
               HaiderTextField(
-                label: 'Your offer (Rs, optional)',
+                label: 'Your offer (Rs total, optional)',
                 hint: 'e.g. 1200',
                 controller: offerFareController,
                 keyboardType: TextInputType.number,
-                helper: 'Propose a fare; the poster sees it with your request.',
+                helper:
+                    'Starts at the ride price × seats; changing seats updates it. Edit it to bid your own.',
               ),
+              _OfferTotal(controller: offerFareController, seats: seats),
               const SizedBox(height: HaiderSpacing.s16),
               HaiderTextField(
                 label: 'Message to the poster (optional)',
@@ -719,7 +917,7 @@ class _DetailBody extends StatelessWidget {
                 ),
               ],
               const SizedBox(height: HaiderSpacing.s16),
-              HaiderButton(
+              Pill(
                 label: requestType == RequestType.package
                     ? 'Request to send package'
                     : 'Request to join',
@@ -733,7 +931,24 @@ class _DetailBody extends StatelessWidget {
             HaiderBadge(
               label: 'Request sent — waiting for the poster',
               kind: HaiderStatusKind.info,
-              icon: Icons.hourglass_top_rounded,
+              icon: CupertinoIcons.clock,
+            ),
+          ],
+          if (joined) ...[
+            const SizedBox(height: HaiderSpacing.s24),
+            HaiderBadge(
+              label:
+                  'Accepted${bookedSeats > 1 ? ' · $bookedSeats seats' : ''} — you are on this ride. Chat with the driver is open.',
+              kind: HaiderStatusKind.success,
+              icon: CupertinoIcons.checkmark_circle_fill,
+            ),
+          ],
+          if (declined) ...[
+            const SizedBox(height: HaiderSpacing.s24),
+            HaiderBadge(
+              label: 'Your last request was declined. Adjust your fare and send again.',
+              kind: HaiderStatusKind.warning,
+              icon: CupertinoIcons.info_circle,
             ),
           ],
           if (!open && !isMine) ...[
@@ -750,41 +965,87 @@ class _DetailBody extends StatelessWidget {
           if (isMine) _AcceptedCompanions(statusId: status.id),
           if (isMine && !effective.isHistory) ...[
             const SizedBox(height: HaiderSpacing.s24),
+            // One primary action for this state; editing and cancelling a
+            // status live in a menu so they never compete with Complete.
             if (effective == RideStatusState.matched ||
                 effective == RideStatusState.full) ...[
-              HaiderButton(
+              Pill(
                 label: 'Complete ride',
-                icon: Icons.check_circle_rounded,
+                icon: CupertinoIcons.checkmark_circle_fill,
                 onPressed: onComplete,
               ),
               const SizedBox(height: HaiderSpacing.s8),
             ],
-            HaiderButton.secondary(label: 'Edit status', onPressed: onEdit),
-            const SizedBox(height: HaiderSpacing.s8),
-            HaiderButton.danger(
-              label: 'Cancel status',
-              onPressed: () async {
-                final ok = await showDialog<bool>(
-                  context: context,
-                  builder: (context) => AlertDialog(
-                    title: const Text('Cancel this status?'),
-                    content: const Text(
-                      'Companions with accepted requests will no longer see it as live.',
-                    ),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(context, false),
-                        child: const Text('Keep it'),
+            Align(
+              alignment: Alignment.centerRight,
+              child: PopupMenuButton<String>(
+                tooltip: 'Manage status',
+                onSelected: (value) async {
+                  if (value == 'edit') {
+                    onEdit();
+                    return;
+                  }
+                  final ok = await showDialog<bool>(
+                    context: context,
+                    builder: (context) => AlertDialog(
+                      title: const Text('Cancel this status?'),
+                      content: const Text(
+                        'Companions with accepted requests will no longer see it as live.',
                       ),
-                      TextButton(
-                        onPressed: () => Navigator.pop(context, true),
-                        child: const Text('Cancel status'),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(context, false),
+                          child: const Text('Keep it'),
+                        ),
+                        TextButton(
+                          onPressed: () => Navigator.pop(context, true),
+                          child: const Text('Cancel status'),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (ok == true) onCancel();
+                },
+                itemBuilder: (context) => [
+                  const PopupMenuItem(
+                    value: 'edit',
+                    child: ListTile(
+                      leading: Icon(CupertinoIcons.pencil),
+                      title: Text('Edit status'),
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'cancel',
+                    child: ListTile(
+                      leading: Icon(
+                        CupertinoIcons.xmark_circle_fill,
+                        color: HaiderStatus.of(
+                          HaiderStatusKind.danger,
+                          context.haider,
+                        ),
+                      ),
+                      title: const Text('Cancel status'),
+                    ),
+                  ),
+                ],
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: HaiderSpacing.s8,
+                    vertical: HaiderSpacing.s4,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(CupertinoIcons.slider_horizontal_3, color: p.inkMuted),
+                      const SizedBox(width: HaiderSpacing.s4),
+                      Text(
+                        'Manage status',
+                        style: HaiderText.small.copyWith(color: p.inkMuted),
                       ),
                     ],
                   ),
-                );
-                if (ok == true) onCancel();
-              },
+                ),
+              ),
             ),
           ],
         ],
@@ -804,24 +1065,64 @@ class _RideFareCard extends StatelessWidget {
     final p = context.haider;
     final surge = status.surgeMultiplier;
     final asked = status.askedFare;
-    return Card(
-      child: ListTile(
-        leading: Icon(Icons.payments_rounded, color: p.primary),
-        title: Text(
-          asked != null
-              ? 'Asking fare Rs ${asked.toStringAsFixed(0)}'
-              : status.estimatedFare != null
-              ? 'Estimated fare Rs ${status.estimatedFare!.toStringAsFixed(0)}'
-              : 'Fare to agree',
-          style: HaiderText.body.copyWith(fontWeight: FontWeight.w600),
-        ),
-        subtitle: Text(
-          '${status.distanceKm?.toStringAsFixed(1) ?? '—'} km · '
-          '${status.vehicleType}'
-          '${surge > 1 ? ' · ${surge.toStringAsFixed(2)}x surge' : ''}'
-          '${asked != null && status.estimatedFare != null ? ' · estimate Rs ${status.estimatedFare!.toStringAsFixed(0)}' : ''}',
-        ),
-        trailing: TextButton(onPressed: onFare, child: const Text('Details')),
+    final amount = asked ?? status.estimatedFare;
+    return Container(
+      padding: const EdgeInsets.all(HaiderSpacing.s16),
+      decoration: BoxDecoration(
+        color: p.primarySoft,
+        borderRadius: BorderRadius.circular(HaiderRadius.r16),
+        border: Border.all(color: p.border),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: p.primary,
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              CupertinoIcons.creditcard,
+              color: Theme.of(context).colorScheme.onPrimary,
+            ),
+          ),
+          const SizedBox(width: HaiderSpacing.s12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  asked != null
+                      ? 'Asking fare'
+                      : status.estimatedFare != null
+                      ? 'Estimated fare'
+                      : 'Agree the fare',
+                  style: HaiderText.small.copyWith(color: p.inkMuted),
+                ),
+                Text(
+                  amount != null ? 'Rs ${amount.toStringAsFixed(0)}' : '—',
+                  style: HaiderText.title.copyWith(
+                    color: p.primary,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Text(
+                  [
+                    if (status.distanceKm != null && status.distanceKm! > 0)
+                      '${status.distanceKm!.toStringAsFixed(1)} km',
+                    status.vehicleType,
+                    if (surge > 1) '${surge.toStringAsFixed(2)}x surge',
+                    if (asked != null && status.estimatedFare != null)
+                      'estimate Rs ${status.estimatedFare!.toStringAsFixed(0)}',
+                  ].join(' · '),
+                  style: HaiderText.small.copyWith(color: p.inkMuted),
+                ),
+              ],
+            ),
+          ),
+          TextButton(onPressed: onFare, child: const Text('Details')),
+        ],
       ),
     );
   }
@@ -856,7 +1157,7 @@ class _FareCompare extends StatelessWidget {
         children: [
           Row(
             children: [
-              Icon(Icons.payments_rounded, size: 18, color: p.primary),
+              Icon(CupertinoIcons.creditcard, size: 18, color: p.primary),
               const SizedBox(width: HaiderSpacing.s4),
               Expanded(
                 child: Text(
@@ -875,7 +1176,7 @@ class _FareCompare extends StatelessWidget {
               final offer = double.tryParse(value.text.trim());
               return Row(
                 children: [
-                  Icon(Icons.local_offer_rounded, size: 18, color: p.primary),
+                  Icon(CupertinoIcons.tag_fill, size: 18, color: p.primary),
                   const SizedBox(width: HaiderSpacing.s4),
                   Text(
                     offer == null
@@ -932,7 +1233,7 @@ class _PosterRow extends StatelessWidget {
                         if (poster.isVerified || poster.isDriverVerified) ...[
                           const SizedBox(width: HaiderSpacing.s4),
                           Icon(
-                            Icons.verified_rounded,
+                            CupertinoIcons.checkmark_seal_fill,
                             size: 16,
                             color: p.primary,
                             semanticLabel: poster.isDriverVerified
@@ -953,7 +1254,7 @@ class _PosterRow extends StatelessWidget {
                 ),
               ),
               IconButton(
-                icon: const Icon(Icons.share_rounded),
+                icon: const Icon(CupertinoIcons.share),
                 tooltip: 'Share trip with a trusted contact',
                 onPressed: onShare,
               ),
@@ -994,6 +1295,8 @@ class MyRidesScreen extends ConsumerWidget {
         body: me == null
             ? const Center(child: Text('Log in to see your rides.'))
             : mine.when(
+                skipLoadingOnReload: true,
+                skipLoadingOnRefresh: true,
                 loading: () => const Padding(
                   padding: EdgeInsets.all(HaiderSpacing.s16),
                   child: HaiderSkeleton.card(),
@@ -1127,7 +1430,7 @@ class _JoinedRideTile extends ConsumerWidget {
         return Card(
           child: ListTile(
             leading: Icon(
-              Icons.directions_car_rounded,
+              CupertinoIcons.car_fill,
               color: context.haider.primary,
             ),
             title: Text(
@@ -1260,6 +1563,8 @@ class _RequestsTab extends StatelessWidget {
         const Text('Incoming', style: HaiderText.section),
         const SizedBox(height: HaiderSpacing.s8),
         incoming.when(
+          skipLoadingOnReload: true,
+          skipLoadingOnRefresh: true,
           loading: () => const HaiderSkeleton.card(),
           error: (_, __) => const Text('Could not load requests.'),
           data: (list) {
@@ -1281,14 +1586,20 @@ class _RequestsTab extends StatelessWidget {
             }
             final pending = items
                 .where((r) => r.status == RequestState.pending)
-                .toList();
+                .toList()
+              ..sort((a, b) {
+                final af = a.offerFare ?? -1;
+                final bf = b.offerFare ?? -1;
+                if (af != bf) return bf.compareTo(af);
+                return a.createdAt.compareTo(b.createdAt);
+              });
             final accepted = items
                 .where((r) => r.status == RequestState.accepted)
                 .toList();
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                ...pending.map((r) => _IncomingRow(request: r)),
+                ...pending.map((r) => OfferCard(request: r)),
                 if (accepted.isNotEmpty) ...[
                   if (pending.isNotEmpty)
                     const SizedBox(height: HaiderSpacing.s12),
@@ -1307,6 +1618,8 @@ class _RequestsTab extends StatelessWidget {
         const Text('Sent', style: HaiderText.section),
         const SizedBox(height: HaiderSpacing.s8),
         sent.when(
+          skipLoadingOnReload: true,
+          skipLoadingOnRefresh: true,
           loading: () => const HaiderSkeleton.card(),
           error: (_, __) => const Text('Could not load requests.'),
           data: (list) {
@@ -1369,7 +1682,7 @@ class _HistoryRequestTile extends ConsumerWidget {
         return Card(
           child: ListTile(
             leading: Icon(
-              incoming ? Icons.person_rounded : Icons.directions_car_rounded,
+              incoming ? CupertinoIcons.person_fill : CupertinoIcons.car_fill,
               color: context.haider.primary,
             ),
             title: Text(
@@ -1412,224 +1725,103 @@ class _HistoryRequestTile extends ConsumerWidget {
   }
 }
 
-class _IncomingRow extends ConsumerWidget {
-  const _IncomingRow({required this.request});
-
-  final RideRequest request;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final repo = ref.watch(rideRepoProvider);
-    final me = ref.watch(authProvider)!;
-    return FutureBuilder<List<dynamic>>(
-      future: Future.wait([
-        repo.getUser(request.requesterId),
-        repo.getStatus(request.rideStatusId),
-      ]),
-      builder: (context, snap) {
-        final requester = snap.data?[0] as AppUser?;
-        final status = snap.data?[1] as RideStatus?;
-        if (requester == null || status == null) {
-          return const SizedBox.shrink();
-        }
-        return Card(
-          child: Padding(
-            padding: const EdgeInsets.all(HaiderSpacing.s16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    UserAvatar(user: requester),
-                    const SizedBox(width: HaiderSpacing.s12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            requester.name,
-                            style: HaiderText.body.copyWith(
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          Text(
-                            '${status.originText} to ${status.destinationText} · ${formatDeparture(status.departureTime)}',
-                            style: HaiderText.small.copyWith(
-                              color: context.haider.inkMuted,
-                            ),
-                          ),
-                          if (requester.ratingCount > 0)
-                            Text(
-                              '${requester.rating.toStringAsFixed(1)} · ${requester.tripCount} trips',
-                              style: HaiderText.small.copyWith(
-                                color: context.haider.inkMuted,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    if (requester.isVerified)
-                      Icon(
-                        Icons.verified_rounded,
-                        size: 20,
-                        color: context.haider.primary,
-                      ),
-                  ],
-                ),
-                if (request.message.isNotEmpty) ...[
-                  const SizedBox(height: HaiderSpacing.s8),
-                  Text('"${request.message}"', style: HaiderText.small),
-                ],
-                const SizedBox(height: HaiderSpacing.s8),
-                HaiderBadge(
-                  label: request.requestType == RequestType.package
-                      ? 'Package request'
-                      : 'Companion request',
-                  kind: request.requestType == RequestType.package
-                      ? HaiderStatusKind.warning
-                      : HaiderStatusKind.info,
-                  icon: request.requestType == RequestType.package
-                      ? Icons.inventory_2_rounded
-                      : Icons.person_rounded,
-                ),
-                if (request.expiresAt != null) ...[
-                  const SizedBox(height: HaiderSpacing.s4),
-                  _Countdown(expiresAt: request.expiresAt!),
-                ],
-                if (request.requestType == RequestType.package) ...[
-                  const SizedBox(height: HaiderSpacing.s8),
-                  Text(
-                    '${request.packageDescription ?? ''} · '
-                    '${request.packageSize?.label ?? ''} · '
-                    '${request.packageWeightKg?.toStringAsFixed(0) ?? ''} kg',
-                    style: HaiderText.small.copyWith(
-                      color: context.haider.inkMuted,
-                    ),
-                  ),
-                  if (request.dropOffContact != null &&
-                      request.dropOffContact!.isNotEmpty)
-                    Text(
-                      'Drop-off contact: ${request.dropOffContact}',
-                      style: HaiderText.small.copyWith(
-                        color: context.haider.inkMuted,
-                      ),
-                    ),
-                ],
-                if (status.askedFare != null ||
-                    status.estimatedFare != null ||
-                    request.offerFare != null) ...[
-                  const SizedBox(height: HaiderSpacing.s8),
-                  Wrap(
-                    spacing: HaiderSpacing.s8,
-                    runSpacing: HaiderSpacing.s4,
-                    children: [
-                      if (status.askedFare != null)
-                        HaiderBadge(
-                          label:
-                              'Fare Rs ${status.askedFare!.toStringAsFixed(0)}',
-                          kind: HaiderStatusKind.neutral,
-                          icon: Icons.payments_rounded,
-                        )
-                      else if (status.estimatedFare != null)
-                        HaiderBadge(
-                          label:
-                              'Est. Rs ${status.estimatedFare!.toStringAsFixed(0)}',
-                          kind: HaiderStatusKind.neutral,
-                          icon: Icons.payments_rounded,
-                        ),
-                      if (request.offerFare != null)
-                        HaiderBadge(
-                          label:
-                              'Offer Rs ${request.offerFare!.toStringAsFixed(0)}',
-                          kind: HaiderStatusKind.info,
-                          icon: Icons.local_offer_rounded,
-                        ),
-                    ],
-                  ),
-                ],
-                const SizedBox(height: HaiderSpacing.s12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: HaiderButton(
-                        label: 'Accept',
-                        onPressed: () async {
-                          await repo.respondToRequest(
-                            requestId: request.id,
-                            posterId: me.id,
-                            accept: true,
-                          );
-                          bumpRefresh(ref);
-                          ref.invalidate(feedProvider);
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: HaiderSpacing.s8),
-                    Expanded(
-                      child: HaiderButton.secondary(
-                        label: 'Decline',
-                        onPressed: () async {
-                          await repo.respondToRequest(
-                            requestId: request.id,
-                            posterId: me.id,
-                            accept: false,
-                          );
-                          bumpRefresh(ref);
-                        },
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-}
 
 class _SentRow extends ConsumerWidget {
   const _SentRow({required this.request});
 
   final RideRequest request;
 
-  Future<void> _cancel(BuildContext context, WidgetRef ref) async {
+  Future<void> _cancel(
+    BuildContext context,
+    WidgetRef ref,
+    RideStatus status,
+  ) async {
     final leaving = request.status == RequestState.accepted;
-    final reason = await showDialog<String>(
-      context: context,
-      builder: (context) => SimpleDialog(
-        title: Text(leaving ? 'Leave this ride?' : 'Cancel this request?'),
-        children: [
-          for (final reason in const [
-            'Plans changed',
-            'Found another ride',
-            'Departure time no longer works',
-            'Other',
-          ])
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(context, reason),
-              child: Text(reason),
-            ),
-          SimpleDialogOption(
-            onPressed: () => Navigator.pop(context),
-            child: Text(leaving ? 'Stay on the ride' : 'Keep request'),
+    final late = leaving &&
+        status.departureTime.difference(DateTime.now()) <
+            const Duration(hours: 3);
+    final fare = request.offerFare ?? status.askedFare ?? status.estimatedFare;
+    final penalty = late && fare != null ? fare * 0.2 : null;
+
+    String? reason;
+    var payPenalty = false;
+
+    if (late) {
+      // Inside 3 hours: pay the fee, or leave with a visible mark.
+      final choice = await showDialog<String>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Departure is close'),
+          content: Text(
+            'This ride leaves in less than 3 hours. If you leave now, your '
+            'profile is marked as a last-minute opt-out and drivers can see it.'
+            '${penalty == null ? '' : '\n\nOr pay Rs ${penalty.toStringAsFixed(0)} (20%) to leave cleanly.'}',
           ),
-        ],
-      ),
-    );
-    if (reason == null || reason == 'Keep request' || reason == 'Stay on the ride') {
-      return;
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, 'stay'),
+              child: const Text('Stay on the ride'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, 'leave'),
+              child: const Text('Leave anyway'),
+            ),
+            if (penalty != null)
+              TextButton(
+                onPressed: () => Navigator.pop(context, 'pay'),
+                child: Text('Pay Rs ${penalty.toStringAsFixed(0)} & leave'),
+              ),
+          ],
+        ),
+      );
+      if (choice == null || choice == 'stay') return;
+      payPenalty = choice == 'pay';
+      reason =
+          payPenalty ? 'Left late - fee paid' : 'Left the ride at the last moment';
+    } else {
+      reason = await showDialog<String>(
+        context: context,
+        builder: (context) => SimpleDialog(
+          title: Text(leaving ? 'Leave this ride?' : 'Cancel this request?'),
+          children: [
+            for (final reason in const [
+              'Plans changed',
+              'Found another ride',
+              'Departure time no longer works',
+              'Other',
+            ])
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(context, reason),
+                child: Text(reason),
+              ),
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context),
+              child: Text(leaving ? 'Stay on the ride' : 'Keep request'),
+            ),
+          ],
+        ),
+      );
+      if (reason == null || reason == 'Keep request' || reason == 'Stay on the ride') {
+        return;
+      }
     }
     try {
-      await ref
-          .read(rideRepoProvider)
-          .cancelRequest(requestId: request.id, reason: reason);
+      await ref.read(rideRepoProvider).cancelRequest(
+            requestId: request.id,
+            reason: reason,
+            payPenalty: payPenalty,
+          );
       bumpRefresh(ref);
       if (context.mounted) {
         HaiderToast.show(
           context,
-          leaving ? 'You left the ride - the seat is free again' : 'Request cancelled',
+          leaving
+              ? payPenalty
+                  ? 'Left the ride - the fee was paid to the driver'
+                  : late
+                      ? 'Left the ride - marked as a last-minute opt-out'
+                      : 'You left the ride - the seat is free again'
+              : 'Request cancelled',
           kind: HaiderStatusKind.info,
         );
       }
@@ -1637,7 +1829,7 @@ class _SentRow extends ConsumerWidget {
       if (context.mounted) {
         HaiderToast.show(
           context,
-          e.toString().replaceFirst('StateError: ', ''),
+          e.toString().replaceFirst('StateError: ', '').replaceFirst('ApiException: ', ''),
           kind: HaiderStatusKind.danger,
         );
       }
@@ -1662,7 +1854,7 @@ class _SentRow extends ConsumerWidget {
         return Card(
           child: ListTile(
             leading: Icon(
-              Icons.directions_car_rounded,
+              CupertinoIcons.car_fill,
               color: context.haider.primary,
             ),
             title: Text('${status.originText} to ${status.destinationText}'),
@@ -1680,7 +1872,7 @@ class _SentRow extends ConsumerWidget {
                   ),
                 if (request.status == RequestState.pending &&
                     request.expiresAt != null)
-                  _Countdown(expiresAt: request.expiresAt!),
+                  RequestCountdown(expiresAt: request.expiresAt!),
                 if (request.status == RequestState.cancelled &&
                     request.cancelReason != null)
                   Text(
@@ -1689,16 +1881,26 @@ class _SentRow extends ConsumerWidget {
                       color: context.haider.inkMuted,
                     ),
                   ),
+                if (request.status == RequestState.declined &&
+                    request.cancelReason != null)
+                  Text(
+                    request.cancelReason == 'Ride already filled'
+                        ? 'The ride was filled before your offer was accepted.'
+                        : request.cancelReason!,
+                    style: HaiderText.small.copyWith(
+                      color: context.haider.inkMuted,
+                    ),
+                  ),
               ],
             ),
             trailing: request.status == RequestState.pending
                 ? TextButton(
-                    onPressed: () => _cancel(context, ref),
+                    onPressed: () => _cancel(context, ref, status),
                     child: const Text('Cancel'),
                   )
                 : request.status == RequestState.accepted
                     ? TextButton(
-                        onPressed: () => _cancel(context, ref),
+                        onPressed: () => _cancel(context, ref, status),
                         child: const Text('Leave'),
                       )
                     : HaiderBadge(label: request.status.label, kind: kind),
@@ -1716,54 +1918,6 @@ class _SentRow extends ConsumerWidget {
   }
 }
 
-/// Live countdown for a smart request. Pending requests auto-expire on the
-/// server, so this reads the server-provided deadline instead of counting
-/// from when the screen opened.
-class _Countdown extends StatefulWidget {
-  const _Countdown({required this.expiresAt});
-
-  final DateTime expiresAt;
-
-  @override
-  State<_Countdown> createState() => _CountdownState();
-}
-
-class _CountdownState extends State<_Countdown> {
-  Timer? _timer;
-
-  @override
-  void initState() {
-    super.initState();
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() {});
-    });
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final left = widget.expiresAt.difference(DateTime.now());
-    final expired = left.isNegative;
-    final text = expired
-        ? 'Expired'
-        : 'Expires in ${left.inHours.toString().padLeft(2, '0')}:'
-              '${(left.inMinutes % 60).toString().padLeft(2, '0')}:'
-              '${(left.inSeconds % 60).toString().padLeft(2, '0')}';
-    return Text(
-      text,
-      style: HaiderText.small.copyWith(
-        color: expired
-            ? HaiderStatus.of(HaiderStatusKind.danger, context.haider)
-            : context.haider.inkMuted,
-      ),
-    );
-  }
-}
 
 /// Poster-side shortcut into the chat for accepted companions. Without
 /// this the poster has no way to open the conversation after accepting.
@@ -1830,6 +1984,8 @@ class _PendingRequests extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final incoming = ref.watch(incomingRequestsProvider);
     return incoming.when(
+      skipLoadingOnReload: true,
+      skipLoadingOnRefresh: true,
       loading: () => const SizedBox.shrink(),
       error: (_, __) => const SizedBox.shrink(),
       data: (list) {
@@ -1841,16 +1997,35 @@ class _PendingRequests extends ConsumerWidget {
             )
             .toList();
         if (pending.isEmpty) return const SizedBox.shrink();
+        // Highest offer first: the driver's decision is one glance, like
+        // an inDrive bid list, instead of scrolling in arrival order.
+        pending.sort((a, b) {
+          final af = a.offerFare ?? -1;
+          final bf = b.offerFare ?? -1;
+          if (af != bf) return bf.compareTo(af);
+          return a.createdAt.compareTo(b.createdAt);
+        });
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const SizedBox(height: HaiderSpacing.s24),
             Text(
-              'Requests (${pending.length})',
+              'Offers (${pending.length})',
               style: HaiderText.section,
             ),
+            const SizedBox(height: HaiderSpacing.s4),
+            Text(
+              'Highest offer first. Accept the one you want - the seat is '
+              'held for them and a chat opens.',
+              style: HaiderText.small.copyWith(color: context.haider.inkMuted),
+            ),
             const SizedBox(height: HaiderSpacing.s8),
-            ...pending.map((r) => _IncomingRow(request: r)),
+            ...pending.asMap().entries.map(
+                  (entry) => OfferCard(
+                    request: entry.value,
+                    topOffer: entry.key == 0 && pending.length > 1,
+                  ),
+                ),
           ],
         );
       },
@@ -1867,6 +2042,8 @@ class _AcceptedCompanions extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final incoming = ref.watch(incomingRequestsProvider);
     return incoming.when(
+      skipLoadingOnReload: true,
+      skipLoadingOnRefresh: true,
       loading: () => const SizedBox.shrink(),
       error: (_, __) => const SizedBox.shrink(),
       data: (list) {
@@ -1915,6 +2092,7 @@ class _AcceptedRow extends ConsumerWidget {
           request.requestType == RequestType.package
               ? 'Package accepted'
               : 'Companion accepted',
+          if (request.seats > 1) '${request.seats} seats',
           if (fare != null) 'Fare Rs ${fare.toStringAsFixed(0)}',
           if (request.offerFare != null)
             'Offer Rs ${request.offerFare!.toStringAsFixed(0)}',
@@ -1926,8 +2104,8 @@ class _AcceptedRow extends ConsumerWidget {
             HaiderListRow(
               title: user.name,
               subtitle: subtitle,
-              icon: Icons.chat_bubble_rounded,
-              trailing: const Icon(Icons.chevron_right_rounded),
+              icon: CupertinoIcons.bubble_left_fill,
+              trailing: const Icon(CupertinoIcons.chevron_right),
               onTap: () => Navigator.pushNamed(
                 context,
                 '/chat',
@@ -1995,6 +2173,138 @@ class _AcceptedRow extends ConsumerWidget {
                 ),
               ),
           ],
+        );
+      },
+    );
+  }
+}
+
+/// iOS-style seat stepper: a grouped row with round − / + controls, bounded
+/// by the seats actually left on the ride.
+class _SeatStepper extends StatelessWidget {
+  const _SeatStepper({
+    required this.seats,
+    required this.max,
+    required this.onChanged,
+  });
+
+  final int seats;
+  final int max;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.haider;
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: HaiderSpacing.s16,
+        vertical: HaiderSpacing.s12,
+      ),
+      decoration: BoxDecoration(
+        color: p.primarySoft,
+        borderRadius: BorderRadius.circular(HaiderRadius.r12),
+        border: Border.all(color: p.border),
+      ),
+      child: Row(
+        children: [
+          Icon(CupertinoIcons.person_fill, size: 20, color: p.primary),
+          const SizedBox(width: HaiderSpacing.s8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Seats',
+                  style: HaiderText.body.copyWith(fontWeight: FontWeight.w600),
+                ),
+                Text(
+                  '$max seat${max == 1 ? '' : 's'} available',
+                  style: HaiderText.small.copyWith(color: p.inkMuted),
+                ),
+              ],
+            ),
+          ),
+          _StepperButton(
+            icon: CupertinoIcons.minus,
+            onTap: seats > 1 ? () => onChanged(seats - 1) : null,
+          ),
+          SizedBox(
+            width: 34,
+            child: Center(child: Text('$seats', style: HaiderText.title)),
+          ),
+          _StepperButton(
+            icon: CupertinoIcons.plus,
+            onTap: seats < max ? () => onChanged(seats + 1) : null,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StepperButton extends StatelessWidget {
+  const _StepperButton({required this.icon, this.onTap});
+
+  final IconData icon;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.haider;
+    final enabled = onTap != null;
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      child: InkWell(
+        onTap: onTap,
+        customBorder: const CircleBorder(),
+        child: Container(
+          width: 32,
+          height: 32,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: enabled ? p.primary : p.border,
+          ),
+          child: Icon(icon, size: 18, color: enabled ? Colors.white : p.inkMuted),
+        ),
+      ),
+    );
+  }
+}
+
+/// "2 seats × Rs 300 = Rs 600 total", live as the offer or seat count changes.
+class _OfferTotal extends StatelessWidget {
+  const _OfferTotal({required this.controller, required this.seats});
+
+  final TextEditingController controller;
+  final int seats;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.haider;
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: controller,
+      builder: (context, value, _) {
+        final total = double.tryParse(value.text.trim());
+        if (total == null) return const SizedBox.shrink();
+        final perSeat = seats > 0 ? total / seats : total;
+        return Padding(
+          padding: const EdgeInsets.only(top: HaiderSpacing.s8),
+          child: Row(
+            children: [
+              Icon(CupertinoIcons.creditcard, size: 16, color: p.inkMuted),
+              const SizedBox(width: HaiderSpacing.s4),
+              Expanded(
+                child: Text(
+                  seats > 1
+                      ? '$seats seats · Rs ${perSeat.toStringAsFixed(0)} each · '
+                          'Rs ${total.toStringAsFixed(0)} total'
+                      : 'Rs ${total.toStringAsFixed(0)} total',
+                  style: HaiderText.small.copyWith(color: p.ink),
+                ),
+              ),
+            ],
+          ),
         );
       },
     );

@@ -100,8 +100,7 @@ require __DIR__ . '/includes/header.php';
 
 <div class="filters">
   <?php foreach ($allowed as $s): ?>
-    <a class="btn" href="withdrawals.php?status=<?= e($s) ?>"
-       style="<?= $s === $status ? 'border-color:#ff8a3d;font-weight:600' : '' ?>">
+    <a class="btn <?= $s === $status ? 'on' : '' ?>" href="withdrawals.php?status=<?= e($s) ?>">
       <?= e(ucfirst($s)) ?>
     </a>
   <?php endforeach; ?>
@@ -127,17 +126,14 @@ require __DIR__ . '/includes/header.php';
     <td class="muted"><?= e($w['note'] ?? '-') ?></td>
     <td>
       <?php if ($w['status'] === 'pending'): ?>
-        <form class="inline" method="post" action="withdrawals.php?status=<?= e($status) ?>">
+        <form method="post" action="withdrawals.php?status=<?= e($status) ?>" class="decision">
           <?= csrf_field() ?>
           <input type="hidden" name="id" value="<?= (int) $w['id'] ?>">
-          <input type="hidden" name="action" value="approve">
-          <button class="primary">Approve</button>
-        </form>
-        <form class="inline" method="post" action="withdrawals.php?status=<?= e($status) ?>">
-          <?= csrf_field() ?>
-          <input type="hidden" name="id" value="<?= (int) $w['id'] ?>">
-          <input type="hidden" name="action" value="reject">
-          <button class="danger">Reject</button>
+          <input type="text" name="note" placeholder="Decision note (optional)" maxlength="300" aria-label="Decision note">
+          <div class="actions">
+            <button class="primary" name="action" value="approve">Approve</button>
+            <button class="danger" name="action" value="reject">Reject</button>
+          </div>
         </form>
       <?php endif; ?>
     </td>

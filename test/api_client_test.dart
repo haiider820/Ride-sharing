@@ -6,6 +6,7 @@ import 'package:co_ride/data/api_mappers.dart';
 import 'package:co_ride/data/api_repository.dart';
 import 'package:co_ride/data/extras_repository.dart';
 import 'package:co_ride/data/session_store.dart';
+import 'package:co_ride/models/models.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -45,6 +46,7 @@ const _userJson = {
   'photo_url': 'https://example.com/a.jpg',
   'city': 'Lahore',
   'bio': null,
+  'gender': 'female',
   'is_verified': true,
   'is_phone_verified': true,
   'is_profile_complete': true,
@@ -60,6 +62,8 @@ Map<String, dynamic> _statusJson({String id = 's-1'}) => {
       'origin_text': 'DHA Lahore',
       'destination_text': 'Rawalpindi',
       'departure_time': '2030-01-01T15:00:00',
+      'return_time': '2030-01-01T21:30:00',
+      'trip_type': 'two_way',
       'notes': '',
       'companion_limit': 2,
       'companions_accepted': 0,
@@ -254,8 +258,20 @@ void main() {
       final (status: status, poster: poster) = statusFromJson(_statusJson());
       expect(status.postType.name, 'rideShare');
       expect(status.acceptsPackage, isTrue);
+      expect(status.tripType, TripType.twoWay);
+      expect(status.isRoundTrip, isTrue);
+      expect(status.returnTime, DateTime.parse('2030-01-01T21:30:00'));
       expect(poster!.name, 'Ayesha Khan');
       expect(poster.phone, '03011234567');
+      expect(poster.gender, 'female');
+    });
+
+    test('a status without trip fields is one-way', () {
+      final json = _statusJson()..remove('trip_type')..remove('return_time');
+      final (status: status, poster: _) = statusFromJson(json);
+      expect(status.tripType, TripType.oneWay);
+      expect(status.isRoundTrip, isFalse);
+      expect(status.returnTime, isNull);
     });
 
     test('tracking JSON includes the live trail points', () async {

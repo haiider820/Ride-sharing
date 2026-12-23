@@ -158,9 +158,10 @@ $outsider = $j['data']['user'] ?? [];
 $tOutsider = $j['data']['access_token'] ?? '';
 check('signup outsider -> 201', $code === 201);
 
-[$code, $j] = req('POST', '/auth/signup.php', ['name' => 'Newbie Four', 'email' => $email('newbie'), 'password' => 'Passw0rd!']);
+[$code, $j] = req('POST', '/auth/signup.php', ['name' => 'Newbie Four', 'email' => $email('newbie'), 'password' => 'Passw0rd!', 'gender' => 'female']);
 $tNewbie = $j['data']['access_token'] ?? '';
 check('signup newbie -> 201', $code === 201);
+check('signup stores the gender', ($j['data']['user']['gender'] ?? '') === 'female', var_export($j['data']['user']['gender'] ?? null, true));
 
 [$code, $j] = req('POST', '/auth/signup.php', ['name' => 'Owner Six', 'email' => $email('owner'), 'password' => 'Passw0rd!']);
 $ownerUser = $j['data']['user'] ?? [];
@@ -176,6 +177,13 @@ check('duplicate email -> 409', $code === 409, (string) $code);
 
 [$code] = req('POST', '/auth/signup.php', ['name' => 'X', 'email' => 'bad-email', 'password' => 'short']);
 check('invalid signup -> 422', $code === 422, (string) $code);
+
+$badGenderEmail = $email('badgender');
+[$code] = req('POST', '/auth/signup.php', ['name' => 'Bad Gender', 'email' => $badGenderEmail, 'password' => 'Passw0rd!', 'gender' => 'robot']);
+check('invalid gender -> 422', $code === 422, (string) $code);
+$leftover = $pdo->prepare('SELECT COUNT(*) FROM users WHERE email = ?');
+$leftover->execute([$badGenderEmail]);
+check('invalid gender creates no account', (int) $leftover->fetchColumn() === 0);
 
 // Signup attempts share one rate-limit window; clear it so later checks
 // (status/request limits) start fresh. The limit itself is tested above
@@ -205,6 +213,10 @@ check('old refresh token is single-use -> 401', $code === 401, (string) $code);
 // --- Profiles ------------------------------------------------------------
 [$code, $j] = req('PATCH', '/auth/profile.php', ['name' => 'Poster One', 'city' => 'Lahore'], $tPoster);
 check('poster profile saved', $code === 200 && ($j['data']['is_profile_complete'] ?? false) === true);
+[$code, $j] = req('PATCH', '/auth/profile.php', ['gender' => 'male'], $tPoster);
+check('profile gender saved', $code === 200 && ($j['data']['gender'] ?? '') === 'male', (string) $code);
+[$code] = req('PATCH', '/auth/profile.php', ['gender' => 'robot'], $tPoster);
+check('invalid profile gender -> 422', $code === 422, (string) $code);
 
 req('POST', '/auth/complete_profile.php', ['name' => 'Rider Two', 'city' => 'Karachi'], $tRider);
 req('POST', '/auth/complete_profile.php', ['name' => 'Outsider Three', 'city' => 'Islamabad'], $tOutsider);
@@ -254,9 +266,74 @@ check('create package status -> 201', $code === 201);
     'origin_text' => 'Satellite Town',
     'destination_text' => 'Cancelville',
     'departure_time' => $departure,
+    'companion_limit' => 3,
 ], $tNewbie);
 $s3 = $j['data'] ?? [];
 check('create third status -> 201', $code === 201);
+
+// --- Multi-seat bookings --------------------------------------------------
+[$code, $j] = req('POST', '/requests/create.php', [
+    'ride_status_id' => $s3['id'], 'seats' => 99,
+], $tAsker);
+check('more seats than the ride allows -> 422', $code === 422, (string) $code);
+
+[$code, $j] = req('POST', '/requests/create.php', [
+    'ride_status_id' => $s3['id'], 'seats' => 2, 'offer_fare' => 300,
+], $tAsker);
+$seatReq = $j['data'] ?? [];
+check(
+    'two-seat request -> 201 and stores the seats',
+    $code === 201 && ($seatReq['seats'] ?? 0) === 2,
+    (string) $code . ' seats=' . var_export($seatReq['seats'] ?? null, true)
+);
+
+[$code] = req('POST', '/requests/accept.php?id=' . $seatReq['id'], null, $tNewbie);
+check('accepting a two-seat request -> 200', $code === 200, (string) $code);
+[$code, $j] = req('GET', '/statuses/get.php?id=' . $s3['id'], null, $tNewbie);
+check(
+    'both seats are taken at once',
+    ($j['data']['companions_accepted'] ?? 0) === 2,
+    'accepted=' . var_export($j['data']['companions_accepted'] ?? null, true)
+);
+
+[$code] = req('POST', '/requests/cancel.php?id=' . $seatReq['id'], ['reason' => 'Seat test done'], $tAsker);
+check('leaving a multi-seat booking -> 200', $code === 200, (string) $code);
+[$code, $j] = req('GET', '/statuses/get.php?id=' . $s3['id'], null, $tNewbie);
+check(
+    'leaving frees all booked seats',
+    ($j['data']['companions_accepted'] ?? 9) === 0 && ($j['data']['status'] ?? '') === 'active',
+    'accepted=' . var_export($j['data']['companions_accepted'] ?? null, true)
+        . ' status=' . var_export($j['data']['status'] ?? null, true)
+);
+
+// --- One-way / round trip ------------------------------------------------
+[$code] = req('POST', '/statuses/create.php', [
+    'origin_text' => 'Lahore', 'destination_text' => 'Islamabad',
+    'departure_time' => $departure, 'trip_type' => 'two_way',
+], $tRider);
+check('round trip without a return time -> 422', $code === 422, (string) $code);
+[$code] = req('POST', '/statuses/create.php', [
+    'origin_text' => 'Lahore', 'destination_text' => 'Islamabad',
+    'departure_time' => $departure, 'trip_type' => 'two_way',
+    'return_time' => date('Y-m-d H:i:s', strtotime($departure) - 3600),
+], $tRider);
+check('return before departure -> 422', $code === 422, (string) $code);
+[$code, $j] = req('POST', '/statuses/create.php', [
+    'origin_text' => 'Lahore', 'destination_text' => 'Islamabad',
+    'departure_time' => $departure, 'trip_type' => 'two_way',
+    'return_time' => date('Y-m-d H:i:s', strtotime($departure) + 7200),
+], $tOutsider);
+$sRound = $j['data'] ?? [];
+check(
+    'round trip stores its trip type and return time',
+    $code === 201 && ($sRound['trip_type'] ?? '') === 'two_way' && !empty($sRound['return_time']),
+    (string) $code . ' type=' . var_export($sRound['trip_type'] ?? null, true)
+);
+req('DELETE', '/statuses/cancel.php?id=' . $sRound['id'], null, $tOutsider);
+check(
+    'a ride without trip fields is one-way',
+    ($s3['trip_type'] ?? '') === 'one_way' && ($s3['return_time'] ?? null) === null
+);
 
 // One ride at a time: the poster already has $s1 active.
 [$code, $j] = req('POST', '/statuses/create.php', [
@@ -323,6 +400,15 @@ check('invalid asking fare -> 422', $code === 422, (string) $code);
     'departure_time' => $departure, 'origin_lat' => 999, 'origin_lng' => 0,
 ], $tPoster);
 check('invalid coordinates -> 422', $code === 422, (string) $code);
+[$code, $j] = req('PATCH', '/statuses/update.php?id=' . $s1['id'], [
+    'origin_text' => 'DHA Phase 5, Lahore', 'destination_text' => 'Testville',
+    'departure_time' => $departure, 'origin_lat' => 51.5, 'origin_lng' => -0.12,
+], $tPoster);
+check(
+    'coordinates outside Pakistan -> 422',
+    $code === 422 && ($j['error'] ?? '') === 'validation',
+    'code=' . $code . ' error=' . var_export($j['error'] ?? null, true)
+);
 req('PATCH', '/statuses/update.php?id=' . $s1['id'], [
     'origin_text' => 'DHA Phase 5, Lahore', 'destination_text' => 'Testville',
     'departure_time' => $departure, 'companion_limit' => 2, 'asked_fare' => 1500,
@@ -358,6 +444,35 @@ check('poster accepts -> 200', $code === 200, (string) $code);
 check('request accepted', ($j['data']['status'] ?? '') === 'accepted');
 [$code, $j] = req('GET', '/statuses/get.php?id=' . $s1['id'], null, $tPoster);
 check('ride now matched with 1 companion', ($j['data']['companions_accepted'] ?? 0) === 1 && ($j['data']['status'] ?? '') === 'matched', 'accepted=' . var_export($j['data']['companions_accepted'] ?? null, true) . ' status=' . var_export($j['data']['status'] ?? null, true));
+
+// An accepted seat is final: the same companion cannot bid again on the
+// same ride (that used to double-book them and break the seat count).
+[$code, $j] = req('POST', '/requests/create.php', ['ride_status_id' => $s1['id']], $tRider);
+check(
+    'an accepted companion cannot request the same ride again -> 409',
+    $code === 409 && in_array($j['error'] ?? '', ['already_joined', 'already_active', 'duplicate'], true),
+    (string) $code . ' ' . ($j['error'] ?? '')
+);
+
+// Realtime fan-out: accepting queues an event the WebSocket server pushes.
+// Skipped when the ws_events migration has not been applied to this DB.
+$hasWsEvents = false;
+try {
+    $pdo->query('SELECT 1 FROM ws_events LIMIT 1');
+    $hasWsEvents = true;
+} catch (Throwable $e) {
+    $hasWsEvents = false;
+}
+if ($hasWsEvents) {
+    $stmt = $pdo->prepare('SELECT topic FROM ws_events WHERE topic = ? ORDER BY id DESC LIMIT 1');
+    $stmt->execute(['ride:' . (int) $s1['id']]);
+    $queuedTopic = $stmt->fetchColumn();
+    check(
+        'accept queues a realtime event',
+        $queuedTopic === 'ride:' . (int) $s1['id'],
+        var_export($queuedTopic, true)
+    );
+}
 
 // One ride at a time, both ways: an accepted companion can neither join
 // another ride nor post their own.
@@ -411,10 +526,30 @@ req('POST', '/auth/complete_profile.php', ['name' => 'Spot Five', 'city' => 'Que
 [$code, $j] = req('POST', '/requests/create.php', ['ride_status_id' => $s1['id']], $tSpot);
 check('matched ride still accepts requests while spots remain', $code === 201, (string) $code);
 $spotReq = $j['data']['id'] ?? 0;
+// A third bidder waits while a seat is still open; the moment the last
+// seat is taken their offer must be closed out, not left pending.
+[$code, $j] = req('POST', '/requests/create.php', ['ride_status_id' => $s1['id'], 'offer_fare' => 900], $tOutsider);
+check('third bidder can request while a seat remains', $code === 201, (string) $code);
+$losingReq = $j['data']['id'] ?? 0;
 [$code] = req('POST', '/requests/accept.php?id=' . $spotReq, null, $tPoster);
 check('second companion accepted on the same ride', $code === 200, (string) $code);
 [$code, $j] = req('GET', '/statuses/get.php?id=' . $s1['id'], null, $tPoster);
 check('ride is full after two companions', ($j['data']['status'] ?? '') === 'full', 'status=' . var_export($j['data']['status'] ?? null, true));
+[$code, $j] = req('GET', '/requests/get.php?id=' . $losingReq, null, $tOutsider);
+check(
+    'losing bid is auto-declined when the ride fills',
+    ($j['data']['status'] ?? '') === 'declined'
+        && ($j['data']['cancel_reason'] ?? '') === 'Ride already filled',
+    'status=' . var_export($j['data']['status'] ?? null, true)
+        . ' reason=' . var_export($j['data']['cancel_reason'] ?? null, true)
+);
+[$code, $j] = req('GET', '/statuses/get.php?id=' . $s1['id'], null, $tPoster);
+check(
+    'accepted companions never exceed the seat limit',
+    (int) ($j['data']['companions_accepted'] ?? 99) <= (int) ($j['data']['companion_limit'] ?? 0),
+    'accepted=' . var_export($j['data']['companions_accepted'] ?? null, true)
+        . ' limit=' . var_export($j['data']['companion_limit'] ?? null, true)
+);
 
 // A companion can leave an accepted ride: the seat frees and the ride is
 // back in the plaza for everyone.
@@ -474,6 +609,68 @@ check('invalid offer -> 422', $code === 422, (string) $code);
 check('poster declines -> 200', $code === 200 && ($j['data']['status'] ?? '') === 'declined');
 [$code] = req('POST', '/requests/accept.php?id=' . $r3['id'], null, $tOwner);
 check('cannot accept a declined request -> 400', $code === 400, (string) $code);
+
+// A package is carried in the boot, never in a passenger seat.
+[, $before] = req('GET', '/statuses/get.php?id=' . $s2['id'], null, $tOwner);
+[$code, $j] = req('POST', '/requests/create.php', [
+    'ride_status_id' => $s2['id'], 'request_type' => 'package',
+    'package_description' => 'Envelope', 'package_size' => 's', 'package_weight' => 1,
+    'contents_declared' => true,
+], $tOutsider);
+$r4 = $j['data'] ?? [];
+[$code] = req('POST', '/requests/accept.php?id=' . $r4['id'], null, $tOwner);
+check('package request accepted -> 200', $code === 200, (string) $code);
+[, $after] = req('GET', '/statuses/get.php?id=' . $s2['id'], null, $tOwner);
+check(
+    'accepting a package does not use a passenger seat',
+    ($after['data']['companions_accepted'] ?? -1) === ($before['data']['companions_accepted'] ?? -2),
+    'before=' . var_export($before['data']['companions_accepted'] ?? null, true)
+        . ' after=' . var_export($after['data']['companions_accepted'] ?? null, true)
+);
+
+// --- Emergency contacts --------------------------------------------------
+[$code, $j] = req('POST', '/contacts/create.php', [
+    'name' => 'Mother', 'phone' => '0301-1234567', 'relation' => 'Mother',
+], $tPoster);
+$contactId = $j['data']['id'] ?? '';
+check(
+    'emergency contact added',
+    $code === 201 && ($j['data']['name'] ?? '') === 'Mother',
+    (string) $code
+);
+[$code] = req('POST', '/contacts/create.php', ['name' => 'X', 'phone' => 'abc'], $tPoster);
+check('invalid contact phone -> 422', $code === 422, (string) $code);
+[$code, $j] = req('GET', '/contacts/list.php', null, $tPoster);
+check(
+    'emergency contacts list',
+    $code === 200 && count($j['data'] ?? []) === 1,
+    (string) $code
+);
+[$code] = req('DELETE', '/contacts/delete.php?id=' . $contactId, null, $tRider);
+check("cannot delete someone else's contact -> 403", $code === 403, (string) $code);
+[$code] = req('DELETE', '/contacts/delete.php?id=' . $contactId, null, $tPoster);
+check('emergency contact removed', $code === 200, (string) $code);
+
+// --- Favourites ----------------------------------------------------------
+[$code, $j] = req('POST', '/favorites/create.php', ['favorite_user_id' => $rider['id']], $tPoster);
+check(
+    'favourite a user -> 201',
+    $code === 201 && ($j['data']['favorited'] ?? false) === true,
+    (string) $code
+);
+[$code] = req('POST', '/favorites/create.php', ['favorite_user_id' => $poster['id']], $tPoster);
+check('cannot favourite yourself -> 400', $code === 400, (string) $code);
+[$code, $j] = req('GET', '/favorites/list.php', null, $tPoster);
+check(
+    'favourites list shows the user',
+    $code === 200 && count($j['data'] ?? []) === 1
+        && ($j['data'][0]['id'] ?? '') === (string) $rider['id'],
+    (string) $code
+);
+[$code, $j] = req('DELETE', '/favorites/delete.php?favorite_user_id=' . $rider['id'], null, $tPoster);
+check('unfavourite -> 200', $code === 200 && ($j['data']['favorited'] ?? true) === false, (string) $code);
+[$code, $j] = req('GET', '/favorites/list.php', null, $tPoster);
+check('favourites list is empty again', $code === 200 && ($j['data'] ?? [1]) === [], (string) $code);
 
 // --- Reviews -------------------------------------------------------------
 [$code, $j] = req('POST', '/reviews/create.php', [
@@ -568,7 +765,8 @@ check('second payment on the same ride -> 409', $code === 409, 'code=' . $code);
 [$code, $j] = req('GET', '/wallet/balance.php', null, $tRider);
 check('payer balance 4000 before approval', ($j['data']['balance'] ?? 0) == 4000.0, 'balance=' . var_export($j['data']['balance'] ?? null, true));
 [$code, $j] = req('GET', '/wallet/balance.php', null, $tPoster);
-check('payee gained 850 (amount - commission)', ($j['data']['balance'] ?? 0) == 850.0, 'balance=' . var_export($j['data']['balance'] ?? null, true));
+check('payee gained the full fare (1000)', ($j['data']['balance'] ?? 0) == 1000.0, 'balance=' . var_export($j['data']['balance'] ?? null, true));
+check('driver owes 150 commission', ($j['data']['commission_due'] ?? 0) == 150.0, 'due=' . var_export($j['data']['commission_due'] ?? null, true));
 [$code] = req('POST', '/payments/create.php', ['ride_status_id' => $s1['id'], 'amount' => 100, 'method' => 'cash'], $tOutsider);
 check('payment on a ride you were not on -> 403', $code === 403);
 [$code] = req('POST', '/payments/create.php', ['amount' => 999999, 'method' => 'wallet'], $tRider);
@@ -676,6 +874,117 @@ foreach ($j['data'] ?? [] as $c) {
 check('completed ride chat reports ride_state completed', $endedChat !== null && ($endedChat['ride_state'] ?? '') === 'completed', 'state=' . var_export($endedChat['ride_state'] ?? null, true));
 [$code] = req('POST', '/chats/send.php', ['chat_id' => $chatId, 'text' => 'Is anyone there?'], $tPoster);
 check('ended ride chat is read-only -> 400', $code === 400, (string) $code);
+
+// --- Ride now: driver mode + bidding --------------------------------------
+$pdo->exec("UPDATE users SET driver_status = 'approved', is_driver_verified = 1 WHERE id = " . (int) $poster['id']);
+
+[$code, $j] = req('POST', '/presence/online.php', [
+    'lat' => 31.5204, 'lng' => 74.3587, 'vehicle_type' => 'car', 'seats_available' => 3,
+], $tPoster);
+check('verified driver goes online', $code === 200 && ($j['data']['online'] ?? false) === true, (string) $code);
+
+[$code] = req('POST', '/presence/online.php', ['lat' => 31.52, 'lng' => 74.35], $tRider);
+check('unverified driver cannot go online -> 403', $code === 403, (string) $code);
+
+[$code, $j] = req('GET', '/presence/nearby.php?lat=31.5204&lng=74.3587', null, $tRider);
+check(
+    'rider sees the nearby online driver',
+    $code === 200 && count($j['data'] ?? []) >= 1
+        && ($j['data'][0]['driver']['id'] ?? '') === (string) $poster['id'],
+    (string) $code
+);
+
+[$code] = req('POST', '/hail/create.php', [
+    'origin_text' => 'DHA Phase 5, Lahore', 'origin_lat' => 31.5204, 'origin_lng' => 74.3587,
+    'destination_text' => 'Gulberg, Lahore', 'destination_lat' => 31.5208, 'destination_lng' => 74.3587,
+    'seats' => 1, 'offered_fare' => 99999,
+], $tRider);
+check('rider fare above the distance band -> 422', $code === 422, (string) $code);
+
+[$code, $j] = req('GET', '/hail/estimate.php?origin_lat=31.5204&origin_lng=74.3587&destination_lat=31.5208&destination_lng=74.3587', null, $tRider);
+check(
+    'fare estimate endpoint returns the band',
+    $code === 200 && ($j['data']['fare_min'] ?? 0) > 0
+        && ($j['data']['fare_max'] ?? 0) >= ($j['data']['fare_min'] ?? 0),
+    (string) $code
+);
+[$code] = req('GET', '/hail/estimate.php?origin_lat=0&origin_lng=0&destination_lat=31.5&destination_lng=74.3', null, $tRider);
+check('estimate outside Pakistan -> 422', $code === 422, (string) $code);
+[$code, $j] = req('POST', '/hail/create.php', [
+    'origin_text' => 'DHA Phase 5, Lahore', 'origin_lat' => 31.5204, 'origin_lng' => 74.3587,
+    'destination_text' => 'Gulberg, Lahore', 'destination_lat' => 31.5208, 'destination_lng' => 74.3587,
+    'seats' => 1, 'offered_fare' => 180,
+], $tRider);
+$hail = $j['data'] ?? [];
+check('rider creates a ride-now request', $code === 201 && ($hail['status'] ?? '') === 'searching', (string) $code);
+check(
+    'the request carries the distance fare band',
+    ($hail['fare_min'] ?? 0) > 0 && ($hail['fare_max'] ?? 0) >= ($hail['fare_min'] ?? 0),
+    'min=' . var_export($hail['fare_min'] ?? null, true) . ' max=' . var_export($hail['fare_max'] ?? null, true)
+);
+
+[$code, $j] = req('GET', '/hail/nearby.php', null, $tPoster);
+check(
+    'online driver sees the request with the rider fare',
+    $code === 200 && count($j['data'] ?? []) >= 1
+        && (float) ($j['data'][0]['offered_fare'] ?? 0) === 180.0,
+    (string) $code
+);
+
+[$code] = req('POST', '/hail/bid.php', [
+    'hail_id' => $hail['id'], 'fare' => 99999,
+], $tPoster);
+check('driver bid above the distance band -> 422', $code === 422, (string) $code);
+
+[$code, $j] = req('POST', '/hail/bid.php', [
+    'hail_id' => $hail['id'], 'fare' => 200, 'message' => 'On my way',
+], $tPoster);
+$bid = $j['data'] ?? [];
+check('driver places a bid', $code === 201 && (float) ($bid['fare'] ?? 0) === 200.0, (string) $code);
+
+[$code] = req('POST', '/hail/update.php?id=' . $hail['id'], ['offered_fare' => 99999], $tRider);
+check('rider cannot raise the fare outside the band -> 422', $code === 422, (string) $code);
+[$code, $j] = req('POST', '/hail/update.php?id=' . $hail['id'], ['offered_fare' => 190], $tRider);
+check('rider negotiates the offered fare', $code === 200 && (float) ($j['data']['offered_fare'] ?? 0) === 190.0, (string) $code);
+
+[$code, $j] = req('GET', '/hail/mine.php', null, $tRider);
+check(
+    'rider sees the driver bid',
+    $code === 200 && count($j['data']['bids'] ?? []) === 1
+        && ($j['data']['bids'][0]['driver']['name'] ?? '') === 'Poster One',
+    (string) $code
+);
+
+[$code, $j] = req('POST', '/hail/accept.php', ['bid_id' => $bid['id']], $tRider);
+$hailRideId = $j['data']['ride_status_id'] ?? '';
+$hailChatId = $j['data']['chat_id'] ?? '';
+check(
+    'rider accepts the bid and gets a ride + chat',
+    $code === 200 && $hailRideId !== '' && $hailChatId !== '',
+    (string) $code
+);
+
+[$code, $j] = req('GET', '/statuses/get.php?id=' . $hailRideId, null, $tPoster);
+check(
+    'the accepted hail becomes a full ride',
+    $code === 200 && ($j['data']['status'] ?? '') === 'full'
+        && ($j['data']['companions_accepted'] ?? 0) === 1,
+    (string) $code
+);
+
+[$code, $j] = req('GET', '/hail/mine.php', null, $tRider);
+check('the request is matched after accept', $code === 200 && ($j['data']['status'] ?? '') === 'matched', (string) $code);
+
+[$code] = req('POST', '/hail/bid.php', ['hail_id' => $hail['id'], 'fare' => 300], $tPoster);
+check('no bids after the request is matched -> 400', $code === 400, (string) $code);
+
+// Remove the generated ride so the rest of the pass is unaffected.
+$pdo->exec('DELETE FROM chat_messages WHERE chat_id = ' . (int) $hailChatId);
+$pdo->exec('DELETE FROM chats WHERE id = ' . (int) $hailChatId);
+$pdo->exec('DELETE FROM ride_requests WHERE ride_status_id = ' . (int) $hailRideId);
+$pdo->exec('DELETE FROM ride_statuses WHERE id = ' . (int) $hailRideId);
+$pdo->exec("UPDATE users SET driver_status = 'none', is_driver_verified = 0 WHERE id = " . (int) $poster['id']);
+$pdo->exec('DELETE FROM driver_presence WHERE user_id = ' . (int) $poster['id']);
 
 // --- Admin (JSON API) ----------------------------------------------------
 $pdo->exec("UPDATE users SET role = 'admin' WHERE id = " . (int) $poster['id']);

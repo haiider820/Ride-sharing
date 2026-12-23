@@ -11,7 +11,9 @@ dependencies:
   flutter:
     sdk: flutter
   haider_ui:
-    path: ../haider-design-kit/packages/haider_ui
+    git:
+      url: https://github.com/haiider820/haider-design-kit.git
+      path: packages/haider_ui
   flutter_riverpod: ^2.6.1
   flutter_secure_storage: ^9.2.4
   share_plus: ^10.1.4
@@ -20,6 +22,8 @@ dependencies:
   flutter_map: ^8.2.2
   latlong2: ^0.9.1
   geolocator: ^14.0.2
+  web_socket_channel: ^3.0.3
+  cupertino_icons: ^1.0.9
 
 dev_dependencies:
   flutter_test:
@@ -28,3 +32,6 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/brand/
+    - assets/brand/letters/

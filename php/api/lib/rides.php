@@ -31,6 +31,8 @@ function ride_status_out(array $s, ?array $poster, ?array $viewer = null): array
         'origin_text' => $s['origin_text'],
         'destination_text' => $s['destination_text'],
         'departure_time' => $s['departure_time'],
+        'return_time' => $s['return_time'] ?? null,
+        'trip_type' => $s['trip_type'] ?? 'one_way',
         'notes' => $s['notes'] ?? '',
         'companion_limit' => (int) $s['companion_limit'],
         'companions_accepted' => (int) $s['companions_accepted'],
@@ -86,6 +88,7 @@ function ride_request_out(
             : null,
         'dropoff_contact' => $r['dropoff_contact'],
         'offer_fare' => ($r['offer_fare'] ?? null) !== null ? (float) $r['offer_fare'] : null,
+        'seats' => (int) ($r['seats'] ?? 1),
         'status' => $r['status'],
         'expires_at' => $r['expires_at'],
         'cancel_reason' => $r['cancel_reason'],
@@ -132,7 +135,7 @@ function message_out(array $m): array
     ];
 }
 
-function review_out(array $r): array
+function review_out(array $r, ?array $reviewer = null): array
 {
     return [
         'id' => (string) $r['id'],
@@ -142,6 +145,8 @@ function review_out(array $r): array
         'rating' => (int) $r['rating'],
         'comment' => $r['comment'] ?? '',
         'created_at' => $r['created_at'],
+        // Who wrote it, so the app can show a name and a picture.
+        'reviewer' => $reviewer !== null ? public_user($reviewer, null) : null,
     ];
 }
 
@@ -205,7 +210,7 @@ function active_participation(int $userId): ?string
         "SELECT r.id FROM ride_requests r
          JOIN ride_statuses s ON s.id = r.ride_status_id
          WHERE r.requester_id = ? AND r.status IN ('pending','accepted')
-           AND r.expires_at > NOW()
+           AND (r.status = 'accepted' OR r.expires_at > NOW())
            AND s.status IN ('active','matched','full')
            AND s.departure_time > NOW() LIMIT 1",
         [$userId]
@@ -260,6 +265,26 @@ function ride_status_input(array $body): array
     if ($limit < 1 || $limit > 6) {
         json_error('validation', 'Companions must be between 1 and 6.', 422);
     }
+
+    // One-way or round trip. A return leg must be after departure and
+    // within the same 30-day window.
+    $tripType = (string) ($body['trip_type'] ?? 'one_way');
+    if (!in_array($tripType, ['one_way', 'two_way'], true)) {
+        json_error('validation', 'Invalid trip type.', 422);
+    }
+    $returnTime = null;
+    if ($tripType === 'two_way') {
+        $returnTime = parse_datetime(isset($body['return_time']) ? (string) $body['return_time'] : null);
+        if ($returnTime === null) {
+            json_error('validation', 'Return time is required for a round trip.', 422);
+        }
+        if ($returnTime <= $departure) {
+            json_error('validation', 'Return time must be after departure.', 422);
+        }
+        if ($returnTime > $now->modify('+30 days')) {
+            json_error('validation', 'Return time must be within 30 days.', 422);
+        }
+    }
     $gender = (string) ($body['gender_preference'] ?? 'any');
     if (!in_array($gender, ['any', 'womenOnly', 'menOnly'], true)) {
         json_error('validation', 'Invalid gender preference.', 422);
@@ -308,6 +333,7 @@ function ride_status_input(array $body): array
         if ($lat < -90 || $lat > 90 || $lng < -180 || $lng > 180) {
             json_error('validation', 'Invalid coordinates.', 422);
         }
+        require_pakistan($lat, $lng);
         return [$latKey => $lat, $lngKey => $lng];
     };
     $points = $coordinates($body, 'origin_lat', 'origin_lng')
@@ -317,6 +343,8 @@ function ride_status_input(array $body): array
         'origin_text' => $origin,
         'destination_text' => $destination,
         'departure_time' => $departure->format('Y-m-d H:i:s'),
+        'return_time' => $returnTime?->format('Y-m-d H:i:s'),
+        'trip_type' => $tripType,
         'notes' => sanitise_free_text((string) ($body['notes'] ?? ''), 300),
         'companion_limit' => $limit,
         'gender_preference' => $gender,

@@ -19,11 +19,13 @@ if (!in_array($ride['status'], ['matched', 'full'], true)) {
     json_error('validation', 'Only a matched ride can be completed.', 400);
 }
 // A ride never closes with an unpaid companion. The amount comes from the
-// companion's own payment, never from the driver.
+// companion's own payment, never from the driver. Package senders settle
+// their delivery separately, so only companion requests are checked.
 $unpaid = fetch_all(
     "SELECT u.name FROM ride_requests r
      JOIN users u ON u.id = r.requester_id
      WHERE r.ride_status_id = ? AND r.status = 'accepted'
+       AND r.request_type = 'companion'
        AND NOT EXISTS (
          SELECT 1 FROM payments p
          WHERE p.ride_status_id = r.ride_status_id
@@ -46,4 +48,22 @@ q("UPDATE ride_statuses SET status = 'completed' WHERE id = ?", [$id]);
 q('DELETE FROM ride_locations WHERE ride_status_id = ?', [$id]);
 q('DELETE FROM ride_location_points WHERE ride_status_id = ?', [$id]);
 $ride = fetch_one('SELECT * FROM ride_statuses WHERE id = ?', [$id]);
+$participants = array_map(
+    'intval',
+    array_column(
+        fetch_all(
+            "SELECT requester_id FROM ride_requests WHERE ride_status_id = ? AND status = 'accepted'",
+            [$id]
+        ),
+        'requester_id'
+    )
+);
+$participants[] = (int) $ride['user_id'];
+publish_event(
+    'ride:' . $id,
+    'ride.updated',
+    ['ride_status_id' => $id, 'status' => 'completed'],
+    $participants
+);
+publish_event('public', 'feed.changed', ['ride_status_id' => $id]);
 json_success(ride_status_out($ride, $user, $user));

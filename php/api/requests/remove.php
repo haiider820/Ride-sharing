@@ -32,13 +32,18 @@ if (in_array($ride['status'], ['completed', 'cancelled', 'expired'], true)) {
 
 db()->beginTransaction();
 try {
-    q(
-        "UPDATE ride_statuses
-         SET status = CASE WHEN companions_accepted <= 1 THEN 'active' ELSE 'matched' END,
-             companions_accepted = GREATEST(companions_accepted - 1, 0)
-         WHERE id = ?",
-        [(int) $ride['id']]
-    );
+    // Only a companion occupied a seat; a package never did. A booking of
+    // several seats frees all of them.
+    if ($request['request_type'] === 'companion') {
+        $seats = max(1, (int) $request['seats']);
+        q(
+            "UPDATE ride_statuses
+             SET status = CASE WHEN companions_accepted <= ? THEN 'active' ELSE 'matched' END,
+                 companions_accepted = GREATEST(companions_accepted - ?, 0)
+             WHERE id = ?",
+            [$seats, $seats, (int) $ride['id']]
+        );
+    }
     q(
         "UPDATE ride_requests
          SET status = 'cancelled', cancel_reason = 'Removed by the driver'

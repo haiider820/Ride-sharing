@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:haider_ui/haider_ui.dart';
 import 'package:latlong2/latlong.dart';
 
+import '../core/geo_bounds.dart';
 import '../core/location.dart';
 import '../models/models.dart';
 import '../providers.dart';
+import '../widgets/pill.dart';
 
 /// Full-screen OpenStreetMap picker.
 ///
@@ -54,9 +57,11 @@ class _PlacePickerScreenState extends ConsumerState<PlacePickerScreen> {
     _map = MapController();
     final initial = widget.initial;
     if (initial != null && initial.lat != 0 && initial.lon != 0) {
-      _center = LatLng(initial.lat, initial.lon);
+      final point = LatLng(initial.lat, initial.lon);
+      _center = inPakistan(point) ? point : pakistanCenter;
       _selected = initial.name.isEmpty ? null : initial;
-    } else if (widget.fallbackCenter != null) {
+    } else if (widget.fallbackCenter != null &&
+        inPakistan(widget.fallbackCenter!)) {
       _center = widget.fallbackCenter!;
     }
     _centreNotifier = ValueNotifier<LatLng>(_center);
@@ -84,10 +89,17 @@ class _PlacePickerScreenState extends ConsumerState<PlacePickerScreen> {
     try {
       final found = await ref.read(extrasRepoProvider).searchPlaces(query);
       if (!mounted) return;
+      // Only Pakistan: a search for "Lahore" must never suggest Lahore,
+      // Pakistan's namesake elsewhere, and the map cannot leave the country.
+      final local = found
+          .where((place) => inPakistan(LatLng(place.lat, place.lon)))
+          .toList();
       setState(() {
-        _results = found;
+        _results = local;
         _searching = false;
-        if (found.isEmpty) _error = 'No places found. Try a nearby landmark.';
+        if (local.isEmpty) {
+          _error = 'No places in Pakistan found. Try a nearby landmark.';
+        }
       });
     } catch (e) {
       if (!mounted) return;
@@ -147,6 +159,10 @@ class _PlacePickerScreenState extends ConsumerState<PlacePickerScreen> {
         return;
       }
       final point = LatLng(pos.latitude, pos.longitude);
+      if (!inPakistan(point)) {
+        setState(() => _error = 'Safar only covers locations inside Pakistan.');
+        return;
+      }
       setState(() {
         _selected = null;
         _center = point;
@@ -174,6 +190,11 @@ class _PlacePickerScreenState extends ConsumerState<PlacePickerScreen> {
     // The notifier is the source of truth (the camera may not exist yet on
     // the very first frame).
     final centre = _centreNotifier.value;
+    if (!inPakistan(centre)) {
+      setState(() =>
+          _error = 'Safar only covers locations inside Pakistan.');
+      return;
+    }
     setState(() {
       _confirming = true;
       _error = null;
@@ -232,6 +253,7 @@ class _PlacePickerScreenState extends ConsumerState<PlacePickerScreen> {
             options: MapOptions(
               initialCenter: _center,
               initialZoom: widget.initial != null ? 15 : 13,
+              cameraConstraint: pakistanCameraConstraint,
               interactionOptions: const InteractionOptions(
                 flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
               ),
@@ -290,7 +312,7 @@ class _PlacePickerScreenState extends ConsumerState<PlacePickerScreen> {
                             onSubmitted: (_) => _runSearch(),
                             decoration: const InputDecoration(
                               isDense: true,
-                              prefixIcon: Icon(Icons.search_rounded),
+                              prefixIcon: Icon(CupertinoIcons.search),
                               hintText: 'Search a place, or tap the map',
                             ),
                           ),
@@ -306,7 +328,7 @@ class _PlacePickerScreenState extends ConsumerState<PlacePickerScreen> {
                                   child:
                                       CircularProgressIndicator(strokeWidth: 2),
                                 )
-                              : const Icon(Icons.arrow_forward_rounded),
+                              : const Icon(CupertinoIcons.arrow_right),
                         ),
                       ],
                     ),
@@ -336,7 +358,7 @@ class _PlacePickerScreenState extends ConsumerState<PlacePickerScreen> {
                             return ListTile(
                               dense: true,
                               leading:
-                                  const Icon(Icons.location_on_outlined),
+                                  const Icon(CupertinoIcons.location),
                               title: Text(
                                 place.name,
                                 maxLines: 2,
@@ -360,7 +382,7 @@ class _PlacePickerScreenState extends ConsumerState<PlacePickerScreen> {
               child: Padding(
                 padding: EdgeInsets.only(bottom: 34),
                 child: Icon(
-                  Icons.location_on_rounded,
+                  CupertinoIcons.location_fill,
                   size: 46,
                   color: Colors.red,
                 ),
@@ -383,7 +405,7 @@ class _PlacePickerScreenState extends ConsumerState<PlacePickerScreen> {
                       height: 18,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
-                  : const Icon(Icons.my_location_rounded),
+                  : const Icon(CupertinoIcons.location_fill),
             ),
           ),
 
@@ -424,9 +446,9 @@ class _PlacePickerScreenState extends ConsumerState<PlacePickerScreen> {
                           HaiderText.small.copyWith(color: p.inkMuted),
                     ),
                     const SizedBox(height: HaiderSpacing.s12),
-                    HaiderButton(
+                    Pill(
                       label: 'Use this location',
-                      icon: Icons.check_rounded,
+                      icon: CupertinoIcons.checkmark,
                       loading: _confirming,
                       onPressed: _confirming ? null : _confirm,
                     ),

@@ -42,6 +42,13 @@ if (array_key_exists('photo_url', $body)) {
 if (array_key_exists('bio', $body)) {
     $data['bio'] = $body['bio'] === null ? null : sanitise_free_text((string) $body['bio'], 300);
 }
+if (array_key_exists('gender', $body)) {
+    $gender = $body['gender'] === null ? null : (string) $body['gender'];
+    if ($gender !== null && !in_array($gender, ['male', 'female', 'other'], true)) {
+        json_error('validation', 'Invalid gender.', 422);
+    }
+    $data['gender'] = $gender;
+}
 if (array_key_exists('gender_preference', $body) && $body['gender_preference'] !== null) {
     $pref = (string) $body['gender_preference'];
     if (!in_array($pref, ['any', 'womenOnly', 'menOnly'], true)) {

@@ -37,8 +37,7 @@ require __DIR__ . '/includes/header.php';
 ?>
 <div class="filters">
   <?php foreach ($allowed as $s): ?>
-    <a class="btn" href="reports.php?status=<?= e($s) ?>"
-       style="<?= $s === $status ? 'border-color:#ff8a3d;font-weight:600' : '' ?>"><?= e(ucfirst($s)) ?></a>
+    <a class="btn <?= $s === $status ? 'on' : '' ?>" href="reports.php?status=<?= e($s) ?>"><?= e(ucfirst($s)) ?></a>
   <?php endforeach; ?>
 </div>
 
@@ -59,10 +58,10 @@ require __DIR__ . '/includes/header.php';
     </p>
     <?php if ($r['details'] !== ''): ?><p><?= e($r['details']) ?></p><?php endif; ?>
     <?php if ($r['status'] === 'open'): ?>
-      <form method="post" action="reports.php?status=<?= e($status) ?>">
+      <form method="post" action="reports.php?status=<?= e($status) ?>" class="form-row">
         <?= csrf_field() ?>
         <input type="hidden" name="id" value="<?= (int) $r['id'] ?>">
-        <input type="text" name="admin_note" placeholder="Admin note (optional)" style="width:40%">
+        <input type="text" name="admin_note" placeholder="Admin note (optional)" maxlength="500" aria-label="Admin note">
         <button class="primary" name="decision" value="resolved">Resolve</button>
         <button class="ghost" name="decision" value="dismissed">Dismiss</button>
       </form>

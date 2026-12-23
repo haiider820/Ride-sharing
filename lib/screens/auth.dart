@@ -1,12 +1,14 @@
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:haider_ui/haider_ui.dart';
 
 import '../core/validation.dart';
 import '../providers.dart';
 import '../widgets/route_line.dart';
+import '../widgets/pill.dart';
 
 String _friendlyError(Object error) {
   final text = error.toString();
@@ -30,11 +32,46 @@ class SplashScreen extends ConsumerStatefulWidget {
   ConsumerState<SplashScreen> createState() => _SplashScreenState();
 }
 
-class _SplashScreenState extends ConsumerState<SplashScreen> {
+class _SplashScreenState extends ConsumerState<SplashScreen>
+    with SingleTickerProviderStateMixin {
+  /// Total length of the wordmark animation (the design spec is ~2 s).
+  static const _introMs = 2000;
+  late final AnimationController _intro;
+  late final List<Animation<double>> _letters;
+  late final Animation<double> _tagline;
+
   @override
   void initState() {
     super.initState();
+    // Ported one-to-one from the animated wordmark design: each glyph runs
+    // 550 ms of ease-out-expo, staggered 230 ms, then the tagline follows.
+    _intro = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: _introMs),
+    );
+    const start = 150.0;
+    const step = 230.0;
+    const run = 550.0;
+    _letters = List.generate(5, (i) {
+      final from = (start + i * step) / _introMs;
+      final to = (start + i * step + run) / _introMs;
+      return CurvedAnimation(
+        parent: _intro,
+        curve: Interval(from, to, curve: const Cubic(0.22, 1, 0.36, 1)),
+      );
+    });
+    _tagline = CurvedAnimation(
+      parent: _intro,
+      curve: const Interval(0.78, 0.98, curve: Curves.easeOut),
+    );
+    _intro.forward();
     _go();
+  }
+
+  @override
+  void dispose() {
+    _intro.dispose();
+    super.dispose();
   }
 
   Future<void> _go() async {
@@ -44,7 +81,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
     } catch (_) {
       // A failed restore must never trap the user on the splash.
     }
-    final remaining = const Duration(milliseconds: 1200) - stopwatch.elapsed;
+    final remaining = const Duration(milliseconds: 2100) - stopwatch.elapsed;
     if (remaining > Duration.zero) await Future.delayed(remaining);
     if (!mounted) return;
     final user = ref.read(authProvider);
@@ -56,24 +93,52 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final p = context.haider;
+    // The splash is a brand moment, so it keeps its own ink-and-amber look
+    // in both themes (opaque: the home screen must never show through).
+    const ink = Color(0xFF0B0B10);
+    const paper = Color(0xFFF5F5F7);
     return Scaffold(
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(HaiderSpacing.s24),
+      backgroundColor: ink,
+      body: DecoratedBox(
+        decoration: const BoxDecoration(
+          gradient: RadialGradient(
+            center: Alignment(0, -0.25),
+            radius: 1.15,
+            colors: [Color(0xFF23222E), ink],
+          ),
+        ),
+        child: Center(
           child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              const Spacer(),
-              const RouteLine(state: RouteLineState.idle, height: 180),
-              const SizedBox(height: HaiderSpacing.s24),
-              const Text('CO-Ride', style: HaiderText.display),
-              const SizedBox(height: HaiderSpacing.s8),
-              Text(
-                'Post a trip. Find companions.',
-                style: HaiderText.body.copyWith(color: p.inkMuted),
-                textAlign: TextAlign.center,
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (var i = 0; i < _letters.length; i++) ...[
+                    if (i > 0) const SizedBox(width: 4),
+                    _AnimatedGlyph(
+                      animation: _letters[i],
+                      child: Image.asset(
+                        'assets/brand/letters/safar_$i.png',
+                        height: 92,
+                        fit: BoxFit.contain,
+                        semanticLabel: i == 0 ? 'Safar' : null,
+                      ),
+                    ),
+                  ],
+                ],
               ),
-              const Spacer(),
+              const SizedBox(height: HaiderSpacing.s12),
+              FadeTransition(
+                opacity: _tagline,
+                child: Text(
+                  'Post a trip. Find companions.',
+                  style: TextStyle(
+                    fontSize: 15,
+                    color: paper.withValues(alpha: 0.55),
+                  ),
+                ),
+              ),
             ],
           ),
         ),
@@ -95,17 +160,17 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
   static const _steps = [
     (
-      icon: Icons.post_add_rounded,
+      icon: CupertinoIcons.plus_square,
       title: 'Post your trip',
       body: 'Going to Rawalpindi tomorrow at 3 PM? Say so in one status.',
     ),
     (
-      icon: Icons.group_add_rounded,
+      icon: CupertinoIcons.person_badge_plus,
       title: 'Choose who joins',
       body: 'See who asks to join, check their profile, then accept.',
     ),
     (
-      icon: Icons.chat_bubble_rounded,
+      icon: CupertinoIcons.bubble_left_fill,
       title: 'Chat, then travel',
       body: 'Chat opens after you accept. Agree the pickup, split the cost.',
     ),
@@ -146,7 +211,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                 ),
               ),
               const SizedBox(height: HaiderSpacing.s24),
-              HaiderButton(
+              Pill(
                 label: _page < _steps.length - 1 ? 'Next' : 'Get started',
                 onPressed: () {
                   if (_page < _steps.length - 1) {
@@ -158,7 +223,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               ),
               if (_page < _steps.length - 1) ...[
                 const SizedBox(height: HaiderSpacing.s8),
-                HaiderButton.ghost(
+                Pill.ghost(
                   label: 'Skip',
                   onPressed: () =>
                       Navigator.pushReplacementNamed(context, '/login'),
@@ -182,55 +247,34 @@ class _AuthFrame extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.haider;
     return Scaffold(
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          CustomPaint(painter: _LoginScenePainter()),
-          SafeArea(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(HaiderSpacing.s24),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Align(
-                    alignment: Alignment.topLeft,
-                    child: SizedBox(
-                      width: 120,
-                      height: 48,
-                      child: RouteLine(
-                        state: RouteLineState.idle,
-                        height: 48,
-                        color: p.primary,
-                        accent: p.accent,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: HaiderSpacing.s48),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(32),
-                    child: BackdropFilter(
-                      filter: ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-                      child: Container(
-                        padding: const EdgeInsets.all(HaiderSpacing.s16),
-                        decoration: BoxDecoration(
-                          color: p.surface.withValues(alpha: 0.82),
-                          borderRadius: BorderRadius.circular(32),
-                          border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.12),
-                          ),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: children,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
+      backgroundColor: p.background,
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(
+            HaiderSpacing.s24,
+            HaiderSpacing.s32,
+            HaiderSpacing.s24,
+            HaiderSpacing.s24,
           ),
-        ],
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Image.asset(
+                  p.isLight
+                      ? 'assets/brand/safar_wordmark_dark.png'
+                      : 'assets/brand/safar_wordmark_light.png',
+                  height: 30,
+                  fit: BoxFit.contain,
+                  semanticLabel: 'Safar',
+                ),
+              ),
+              const SizedBox(height: HaiderSpacing.s48),
+              ...children,
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -250,6 +294,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _password = TextEditingController();
   String? _error;
   bool _busy = false;
+  bool _showPassword = false;
 
   @override
   void dispose() {
@@ -311,23 +356,23 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           textInputAction: TextInputAction.next,
         ),
         const SizedBox(height: HaiderSpacing.s16),
-        HaiderTextField(
-          label: 'Password',
-          hint: 'Your password',
+        _PasswordField(
           controller: _password,
-          obscureText: true,
+          visible: _showPassword,
+          onToggle: () => setState(() => _showPassword = !_showPassword),
+          hint: 'Your password',
           textInputAction: TextInputAction.done,
           errorText: _error,
           onSubmitted: (_) => _submit(),
         ),
         const SizedBox(height: HaiderSpacing.s16),
-        HaiderButton(
+        Pill(
           label: 'Log in',
           loading: _busy,
           onPressed: _busy ? null : _submit,
         ),
         const SizedBox(height: HaiderSpacing.s8),
-        HaiderButton.ghost(
+        Pill.ghost(
           label: 'New here? Create an account',
           onPressed: _busy
               ? null
@@ -352,8 +397,11 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
   final _email = TextEditingController();
   final _password = TextEditingController();
   final _confirm = TextEditingController();
+  String? _gender;
   String? _error;
   bool _busy = false;
+  bool _showPassword = false;
+  bool _showConfirm = false;
 
   @override
   void dispose() {
@@ -368,7 +416,8 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
     final error = validateDisplayName(_name.text) ??
         validateEmail(_email.text) ??
         validatePassword(_password.text) ??
-        (_confirm.text != _password.text ? 'Passwords do not match.' : null);
+        (_confirm.text != _password.text ? 'Passwords do not match.' : null) ??
+        (_gender == null ? 'Choose your gender.' : null);
     if (error != null) {
       setState(() => _error = error);
       return;
@@ -382,6 +431,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
             name: _name.text,
             email: _email.text,
             password: _password.text,
+            gender: _gender,
           );
       await ref.read(authProvider.notifier).signIn(user);
       if (!mounted) return;
@@ -416,6 +466,45 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
           textInputAction: TextInputAction.next,
         ),
         const SizedBox(height: HaiderSpacing.s16),
+        Text(
+          'Gender',
+          style: HaiderText.label.copyWith(color: p.ink),
+        ),
+        const SizedBox(height: HaiderSpacing.s8),
+        Row(
+          children: [
+            Expanded(
+              child: _GenderOption(
+                label: 'Male',
+                icon: Icons.male_rounded,
+                color: const Color(0xFF007AFF),
+                selected: _gender == 'male',
+                onTap: () => setState(() => _gender = 'male'),
+              ),
+            ),
+            const SizedBox(width: HaiderSpacing.s8),
+            Expanded(
+              child: _GenderOption(
+                label: 'Female',
+                icon: Icons.female_rounded,
+                color: const Color(0xFFFF2D55),
+                selected: _gender == 'female',
+                onTap: () => setState(() => _gender = 'female'),
+              ),
+            ),
+            const SizedBox(width: HaiderSpacing.s8),
+            Expanded(
+              child: _GenderOption(
+                label: 'Other',
+                icon: Icons.person_outline_rounded,
+                color: p.inkMuted,
+                selected: _gender == 'other',
+                onTap: () => setState(() => _gender = 'other'),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: HaiderSpacing.s16),
         HaiderTextField(
           label: 'Email',
           hint: 'you@example.com',
@@ -424,31 +513,40 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
           textInputAction: TextInputAction.next,
         ),
         const SizedBox(height: HaiderSpacing.s16),
-        HaiderTextField(
-          label: 'Password',
-          hint: 'At least 8 characters',
+        _PasswordField(
           controller: _password,
-          obscureText: true,
+          visible: _showPassword,
+          onToggle: () => setState(() => _showPassword = !_showPassword),
+          hint: 'At least 8 characters',
           textInputAction: TextInputAction.next,
         ),
         const SizedBox(height: HaiderSpacing.s16),
-        HaiderTextField(
+        _PasswordField(
           label: 'Confirm password',
-          hint: 'Repeat your password',
           controller: _confirm,
-          obscureText: true,
+          visible: _showConfirm,
+          onToggle: () => setState(() => _showConfirm = !_showConfirm),
+          hint: 'Repeat your password',
           textInputAction: TextInputAction.done,
-          errorText: _error,
           onSubmitted: (_) => _submit(),
         ),
+        if (_error != null) ...[
+          const SizedBox(height: HaiderSpacing.s8),
+          Text(
+            _error!,
+            style: HaiderText.small.copyWith(
+              color: HaiderStatus.of(HaiderStatusKind.danger, p),
+            ),
+          ),
+        ],
         const SizedBox(height: HaiderSpacing.s16),
-        HaiderButton(
+        Pill(
           label: 'Create account',
           loading: _busy,
           onPressed: _busy ? null : _submit,
         ),
         const SizedBox(height: HaiderSpacing.s8),
-        HaiderButton.ghost(
+        Pill.ghost(
           label: 'I already have an account',
           onPressed: _busy
               ? null
@@ -459,53 +557,144 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
   }
 }
 
-class _LoginScenePainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final bg = Paint()..color = const Color(0xFF12102B);
-    canvas.drawRect(Offset.zero & size, bg);
-    // Dusk sky band.
-    final sky = Paint()..color = const Color(0xFF2A1B4A);
-    canvas.drawRect(
-        Rect.fromLTWH(0, 0, size.width, size.height * 0.45), sky);
-    // Sun: one orange disc, low on the horizon.
-    canvas.drawCircle(
-      Offset(size.width * 0.72, size.height * 0.42),
-      36,
-      Paint()..color = const Color(0xFFFF8A3D),
-    );
-    // Road: a dark band with a dashed centre line curving down.
-    final road = Paint()..color = const Color(0xFF1E1B3A);
-    final path = Path()
-      ..moveTo(size.width * 0.35, size.height * 0.45)
-      ..quadraticBezierTo(
-        size.width * 0.55,
-        size.height * 0.7,
-        size.width * 0.5,
-        size.height,
-      )
-      ..lineTo(size.width * 0.95, size.height)
-      ..quadraticBezierTo(
-        size.width * 0.85,
-        size.height * 0.7,
-        size.width * 0.75,
-        size.height * 0.45,
-      )
-      ..close();
-    canvas.drawPath(path, road);
-    // Centre dashes.
-    final dash = Paint()
-      ..color = const Color(0xFF7DD3FC)
-      ..strokeWidth = 3
-      ..strokeCap = StrokeCap.round;
-    for (var i = 0; i < 5; i++) {
-      final t = 0.5 + i * 0.1;
-      final y = size.height * t;
-      final x = size.width * (0.55 + (t - 0.5) * 0.1);
-      canvas.drawLine(Offset(x, y), Offset(x + 2, y + 12), dash);
-    }
-  }
+
+/// One gender choice: blue for men, pink for women, neutral for other.
+class _GenderOption extends StatelessWidget {
+  const _GenderOption({
+    required this.label,
+    required this.icon,
+    required this.color,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final IconData icon;
+  final Color color;
+  final bool selected;
+  final VoidCallback onTap;
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  Widget build(BuildContext context) {
+    final p = context.haider;
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          padding: const EdgeInsets.symmetric(vertical: HaiderSpacing.s12),
+          decoration: BoxDecoration(
+            color: selected ? color.withValues(alpha: 0.12) : p.surfaceHigh,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: selected ? color : Colors.transparent,
+              width: 1.5,
+            ),
+          ),
+          child: Column(
+            children: [
+              Icon(icon, size: 26, color: selected ? color : p.inkMuted),
+              const SizedBox(height: HaiderSpacing.s4),
+              Text(
+                label,
+                style: HaiderText.small.copyWith(
+                  color: selected ? color : p.ink,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// One glyph of the animated wordmark: the exact motion from the design
+/// spec - rise 22 px, scale 0.94 -> 1 and unblur 4 px -> 0, driven by its
+/// own staggered animation.
+class _AnimatedGlyph extends StatelessWidget {
+  const _AnimatedGlyph({required this.animation, required this.child});
+
+  final Animation<double> animation;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: animation,
+      builder: (context, child) {
+        final t = animation.value;
+        final blur = (1 - t) * 4;
+        return Opacity(
+          opacity: t.clamp(0.0, 1.0),
+          child: Transform.translate(
+            offset: Offset(0, 22 * (1 - t)),
+            child: Transform.scale(
+              scale: 0.94 + 0.06 * t,
+              child: ImageFiltered(
+                imageFilter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+                child: child,
+              ),
+            ),
+          ),
+        );
+      },
+      child: child,
+    );
+  }
+}
+
+/// Password field with an eye toggle (the kit field has no suffix slot, so
+/// the button sits beside it).
+class _PasswordField extends StatelessWidget {
+  const _PasswordField({
+    required this.controller,
+    required this.visible,
+    required this.onToggle,
+    this.label = 'Password',
+    this.hint,
+    this.textInputAction,
+    this.errorText,
+    this.onSubmitted,
+  });
+
+  final TextEditingController controller;
+  final bool visible;
+  final VoidCallback onToggle;
+  final String label;
+  final String? hint;
+  final TextInputAction? textInputAction;
+  final String? errorText;
+  final ValueChanged<String>? onSubmitted;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Expanded(
+          child: HaiderTextField(
+            label: label,
+            hint: hint,
+            controller: controller,
+            obscureText: !visible,
+            textInputAction: textInputAction,
+            errorText: errorText,
+            onSubmitted: onSubmitted,
+          ),
+        ),
+        const SizedBox(width: HaiderSpacing.s4),
+        IconButton(
+          tooltip: visible ? 'Hide password' : 'Show password',
+          icon: Icon(
+            visible ? CupertinoIcons.eye_slash_fill : CupertinoIcons.eye_fill,
+          ),
+          onPressed: onToggle,
+        ),
+      ],
+    );
+  }
 }

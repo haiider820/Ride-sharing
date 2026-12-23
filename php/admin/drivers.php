@@ -36,8 +36,7 @@ require __DIR__ . '/includes/header.php';
 ?>
 <div class="filters">
   <?php foreach (['pending', 'approved', 'rejected', 'none'] as $s): ?>
-    <a class="btn" href="drivers.php?status=<?= e($s) ?>"
-       style="<?= $s === $status ? 'border-color:#ff8a3d;font-weight:600' : '' ?>">
+    <a class="btn <?= $s === $status ? 'on' : '' ?>" href="drivers.php?status=<?= e($s) ?>">
       <?= e(ucfirst($s)) ?>
     </a>
   <?php endforeach; ?>
@@ -75,18 +74,20 @@ require __DIR__ . '/includes/header.php';
   <td class="muted"><?= e($d['created_at']) ?></td>
   <td>
     <?php if ($status === 'pending'): ?>
-      <form class="inline" method="post" action="drivers.php?status=pending">
-        <?= csrf_field() ?>
-        <input type="hidden" name="id" value="<?= (int) $d['id'] ?>">
-        <input type="hidden" name="action" value="approve">
-        <button class="primary">Approve</button>
-      </form>
-      <form class="inline" method="post" action="drivers.php?status=pending">
-        <?= csrf_field() ?>
-        <input type="hidden" name="id" value="<?= (int) $d['id'] ?>">
-        <input type="hidden" name="action" value="reject">
-        <button class="danger">Reject</button>
-      </form>
+      <div class="actions">
+        <form method="post" action="drivers.php?status=pending">
+          <?= csrf_field() ?>
+          <input type="hidden" name="id" value="<?= (int) $d['id'] ?>">
+          <input type="hidden" name="action" value="approve">
+          <button class="primary">Approve</button>
+        </form>
+        <form method="post" action="drivers.php?status=pending">
+          <?= csrf_field() ?>
+          <input type="hidden" name="id" value="<?= (int) $d['id'] ?>">
+          <input type="hidden" name="action" value="reject">
+          <button class="danger">Reject</button>
+        </form>
+      </div>
     <?php else: ?>
       <span class="badge <?= $status === 'approved' ? 'good' : 'muted' ?>"><?= e($status) ?></span>
     <?php endif; ?>

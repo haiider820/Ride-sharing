@@ -131,6 +131,7 @@ function public_user(array $u, ?array $viewer = null, bool $adminView = false): 
         'email' => ($isSelf || $adminView) ? $u['email'] : null,
         'city' => $u['city'],
         'bio' => $u['bio'],
+        'gender' => $u['gender'] ?? null,
         'is_verified' => (bool) (int) $u['is_verified'],
         'is_profile_complete' => profile_complete($u),
         'rating' => $count > 0 ? round((int) $u['rating_sum'] / $count, 2) : 0.0,
@@ -140,6 +141,9 @@ function public_user(array $u, ?array $viewer = null, bool $adminView = false): 
         'is_suspended' => (bool) (int) $u['is_suspended'],
         'is_driver_verified' => (bool) (int) $u['is_driver_verified'],
         'driver_status' => $u['driver_status'],
+        // Last-minute opt-outs stay on the public profile: other drivers
+        // deserve to know before accepting the person.
+        'late_cancels' => (int) ($u['late_cancels'] ?? 0),
         'vehicle_type' => $u['vehicle_type'] ?? 'car',
         'vehicle_model' => $u['vehicle_model'],
         // Documents are private: only the owner and an admin view get them.

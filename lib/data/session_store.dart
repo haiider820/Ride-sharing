@@ -61,8 +61,12 @@ class SessionStore {
   Future<String?> readRefreshToken() => _storage.read(key: _kRefreshToken);
 
   /// Theme choice is a preference, not a session: it survives logout.
-  Future<bool> readLightTheme() async =>
-      await _storage.read(key: _kLightTheme) == 'true';
+  /// Light is the default (Apple-style); the Settings switch persists
+  /// either choice.
+  Future<bool> readLightTheme() async {
+    final raw = await _storage.read(key: _kLightTheme);
+    return raw == null ? true : raw == 'true';
+  }
 
   Future<void> saveLightTheme(bool light) =>
       _storage.write(key: _kLightTheme, value: light ? 'true' : 'false');
@@ -99,6 +103,7 @@ class DemoAuthRepository implements AuthRepository {
     required String name,
     required String email,
     required String password,
+    String? gender,
   }) async {
     final nameErr = validateDisplayName(name);
     if (nameErr != null) throw StateError(nameErr);
@@ -117,6 +122,7 @@ class DemoAuthRepository implements AuthRepository {
       name: name.trim(),
       phone: '',
       email: normalised,
+      gender: gender,
       createdAt: DateTime.now(),
     );
     rides.users[user.id] = user;

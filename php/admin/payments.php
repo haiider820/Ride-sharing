@@ -34,8 +34,7 @@ require __DIR__ . '/includes/header.php';
 
 <div class="filters" style="margin-top:16px">
   <?php foreach ($allowed as $m): ?>
-    <a class="btn" href="payments.php<?= $m !== '' ? '?method=' . e($m) : '' ?>"
-       style="<?= $m === $method ? 'border-color:#ff8a3d;font-weight:600' : '' ?>">
+    <a class="btn <?= $m === $method ? 'on' : '' ?>" href="payments.php<?= $m !== '' ? '?method=' . e($m) : '' ?>">
       <?= e($m === '' ? 'All' : ucfirst($m)) ?>
     </a>
   <?php endforeach; ?>

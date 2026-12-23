@@ -13,11 +13,21 @@ import 'screens/extras.dart';
 import 'screens/home.dart';
 import 'screens/map.dart';
 import 'screens/profile.dart';
+import 'screens/ride_now.dart';
 import 'screens/status.dart';
 import 'theme/co_ride_theme.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Make the backend mode impossible to miss in logcat: a build without
+  // --dart-define=API_BASE_URL runs on per-device demo data and can never
+  // sync with another phone. The home screen also shows a "Demo mode" chip.
+  debugPrint(
+    apiBaseUrl.isEmpty
+        ? 'CO-Ride starting in DEMO mode (no API_BASE_URL): data is local '
+              'to this device only.'
+        : 'CO-Ride starting in API mode: $apiBaseUrl',
+  );
   // Restore the saved theme before the first frame, so the app never
   // flashes dark before switching to light.
   final light = await SessionStore().readLightTheme();
@@ -39,7 +49,7 @@ class CoRideApp extends ConsumerWidget {
     return HaiderScope.palette(
       palette: palette,
       child: MaterialApp(
-        title: 'CO-Ride',
+        title: 'Safar',
         debugShowCheckedModeBanner: false,
         theme: HaiderTheme.fromPalette(palette),
         initialRoute: '/',
@@ -62,6 +72,8 @@ class CoRideApp extends ConsumerWidget {
               );
             case '/home':
               return MaterialPageRoute(builder: (_) => const HomeShell());
+            case '/ride-now':
+              return MaterialPageRoute(builder: (_) => const RideNowScreen());
             case '/post':
               return MaterialPageRoute(
                 builder: (_) => PostStatusScreen(existing: args as RideStatus?),

@@ -84,6 +84,9 @@ try {
             json_error('conflict', 'This ride is already paid. Payment is final.', 409);
         }
     }
+    // Money the driver actually received lands in their wallet - for cash
+    // as well as wallet payments - and the commission is tracked separately
+    // (wallet balance shows what is due to the platform).
     if ($method === 'wallet') {
         $me = fetch_one('SELECT wallet_balance FROM users WHERE id = ?', [$payer]);
         if ((float) $me['wallet_balance'] < $amount) {
@@ -94,7 +97,14 @@ try {
         if ($payeeId !== null) {
             q(
                 'UPDATE users SET wallet_balance = wallet_balance + ? WHERE id = ?',
-                [round($amount - $commission, 2), $payeeId]
+                [$amount, $payeeId]
+            );
+        }
+    } elseif ($method === 'cash') {
+        if ($payeeId !== null) {
+            q(
+                'UPDATE users SET wallet_balance = wallet_balance + ? WHERE id = ?',
+                [$amount, $payeeId]
             );
         }
     } elseif ($method === 'card') {

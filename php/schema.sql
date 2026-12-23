@@ -10,12 +10,14 @@ CREATE TABLE IF NOT EXISTS users (
   city VARCHAR(100) NULL,
   photo_url VARCHAR(255) NULL,
   bio VARCHAR(500) NULL,
+  gender ENUM('male','female','other') NULL,
   gender_preference ENUM('any','womenOnly','menOnly') NOT NULL DEFAULT 'any',
   role ENUM('user','admin') NOT NULL DEFAULT 'user',
   is_verified TINYINT(1) NOT NULL DEFAULT 0,
   is_suspended TINYINT(1) NOT NULL DEFAULT 0,
   driver_status ENUM('none','pending','approved','rejected') NOT NULL DEFAULT 'none',
   is_driver_verified TINYINT(1) NOT NULL DEFAULT 0,
+  late_cancels INT UNSIGNED NOT NULL DEFAULT 0,
   vehicle_type ENUM('car','bike','van') NULL,
   vehicle_model VARCHAR(100) NULL,
   licence_number VARCHAR(50) NULL,
@@ -38,6 +40,8 @@ CREATE TABLE IF NOT EXISTS ride_statuses (
   destination_lat DECIMAL(10,7) NULL,
   destination_lng DECIMAL(10,7) NULL,
   departure_time DATETIME NOT NULL,
+  return_time DATETIME NULL,
+  trip_type ENUM('one_way','two_way') NOT NULL DEFAULT 'one_way',
   notes VARCHAR(500) NULL,
   companion_limit TINYINT UNSIGNED NOT NULL DEFAULT 1,
   companions_accepted TINYINT UNSIGNED NOT NULL DEFAULT 0,
@@ -72,6 +76,7 @@ CREATE TABLE IF NOT EXISTS ride_requests (
   package_weight DECIMAL(5,2) NULL,
   dropoff_contact VARCHAR(60) NULL,
   offer_fare DECIMAL(10,2) NULL,
+  seats TINYINT UNSIGNED NOT NULL DEFAULT 1,
   status ENUM('pending','accepted','declined','cancelled','expired') NOT NULL DEFAULT 'pending',
   cancel_reason VARCHAR(255) NULL,
   expires_at DATETIME NOT NULL,
@@ -279,4 +284,98 @@ CREATE TABLE IF NOT EXISTS withdrawal_requests (
   decided_at DATETIME NULL,
   FOREIGN KEY (user_id) REFERENCES users(id),
   INDEX idx_withdraw_status (status, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Realtime fan-out queue for the standalone WebSocket server
+-- (php/ws/server.php). Mutating endpoints insert one row per event inside
+-- their own transaction; the socket process polls this table and pushes
+-- rows to subscribed clients. No Redis or second HTTP listener needed.
+-- Rows are pruned by the socket server, so this table stays small.
+CREATE TABLE IF NOT EXISTS ws_events (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  topic VARCHAR(80) NOT NULL,
+  payload MEDIUMTEXT NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_ws_events_topic (topic, id),
+  INDEX idx_ws_events_created (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- People a rider or driver wants to travel with again (both directions
+-- use the same table). Cascades so deleting a test account stays easy.
+CREATE TABLE IF NOT EXISTS favorites (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id INT UNSIGNED NOT NULL,
+  favorite_user_id INT UNSIGNED NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_favorite (user_id, favorite_user_id),
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  FOREIGN KEY (favorite_user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Driver mode: a verified driver goes online with a live position and the
+-- seats they can take. Presence is only trusted for a few minutes (the app
+-- refreshes it while online), so a crashed app never looks available.
+CREATE TABLE IF NOT EXISTS driver_presence (
+  user_id INT UNSIGNED PRIMARY KEY,
+  lat DECIMAL(10,7) NOT NULL,
+  lng DECIMAL(10,7) NOT NULL,
+  vehicle_type ENUM('car','bike','van') NOT NULL DEFAULT 'car',
+  seats_available TINYINT UNSIGNED NOT NULL DEFAULT 1,
+  is_online TINYINT(1) NOT NULL DEFAULT 1,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- A rider asking for a ride now (the inDrive-style demand side). Drivers
+-- nearby bid; the rider accepts one and the pair continues as a normal
+-- ride (ride_statuses + ride_requests + chat), so tracking, SOS, payment
+-- and completion all keep working.
+CREATE TABLE IF NOT EXISTS hail_requests (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  rider_id INT UNSIGNED NOT NULL,
+  origin_text VARCHAR(255) NOT NULL,
+  origin_lat DECIMAL(10,7) NULL,
+  origin_lng DECIMAL(10,7) NULL,
+  destination_text VARCHAR(255) NOT NULL,
+  destination_lat DECIMAL(10,7) NULL,
+  destination_lng DECIMAL(10,7) NULL,
+  seats TINYINT UNSIGNED NOT NULL DEFAULT 1,
+  offered_fare DECIMAL(10,2) NULL,
+  trip_type ENUM('one_way','two_way') NOT NULL DEFAULT 'one_way',
+  status ENUM('searching','matched','cancelled','expired') NOT NULL DEFAULT 'searching',
+  driver_id INT UNSIGNED NULL,
+  accepted_fare DECIMAL(10,2) NULL,
+  ride_status_id INT UNSIGNED NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  expires_at DATETIME NOT NULL,
+  FOREIGN KEY (rider_id) REFERENCES users(id) ON DELETE CASCADE,
+  INDEX idx_hail_status (status, expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- One live bid per driver per request: a driver can improve their fare.
+CREATE TABLE IF NOT EXISTS hail_bids (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  hail_id INT UNSIGNED NOT NULL,
+  driver_id INT UNSIGNED NOT NULL,
+  fare DECIMAL(10,2) NULL,
+  message VARCHAR(200) NULL,
+  status ENUM('offered','accepted','declined','withdrawn') NOT NULL DEFAULT 'offered',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_hail_bid (hail_id, driver_id),
+  FOREIGN KEY (hail_id) REFERENCES hail_requests(id) ON DELETE CASCADE,
+  FOREIGN KEY (driver_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Trusted people to alert in an emergency (max 5 per account, enforced by
+-- the API). Kept separate from server-side SOS handling: the app shows them
+-- and shares the live link with them.
+CREATE TABLE IF NOT EXISTS emergency_contacts (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id INT UNSIGNED NOT NULL,
+  name VARCHAR(100) NOT NULL,
+  phone VARCHAR(30) NOT NULL,
+  relation VARCHAR(50) NOT NULL DEFAULT '',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  INDEX idx_ec_user (user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

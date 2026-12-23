@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:haider_ui/haider_ui.dart';
 
 import '../core/security.dart';
@@ -125,15 +126,23 @@ class StatusCard extends StatelessWidget {
                   HaiderBadge(
                     label: status.postType.label,
                     kind: HaiderStatusKind.info,
-                    icon: Icons.directions_car_rounded,
+                    icon: CupertinoIcons.car_fill,
                   ),
+                  if (status.isRoundTrip) ...[
+                    const SizedBox(width: HaiderSpacing.s4),
+                    const HaiderBadge(
+                      label: 'Round trip',
+                      kind: HaiderStatusKind.info,
+                      icon: CupertinoIcons.arrow_uturn_left,
+                    ),
+                  ],
                   const Spacer(),
                   HaiderBadge(
                     label: spots > 0 ? '$spots spot${spots == 1 ? '' : 's'} left' : 'Full',
                     kind: spots > 0
                         ? HaiderStatusKind.success
                         : HaiderStatusKind.neutral,
-                    icon: Icons.event_seat_rounded,
+                    icon: CupertinoIcons.person_fill,
                   ),
                 ],
               ),
@@ -160,7 +169,7 @@ class StatusCard extends StatelessWidget {
                             if (poster.isVerified) ...[
                               const SizedBox(width: HaiderSpacing.s4),
                               Icon(
-                                Icons.verified_rounded,
+                                CupertinoIcons.checkmark_seal_fill,
                                 size: 16,
                                 color: p.primary,
                                 semanticLabel: 'Verified user',
@@ -182,56 +191,89 @@ class StatusCard extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: HaiderSpacing.s16),
-              // From and To as plain labelled text: an arrow glyph can be
-              // missing from the bundled font, and a missing pickup or
-              // destination is not something a rider should guess.
+              // iOS route timeline: pickup dot, connector, drop-off dot.
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  SizedBox(
-                    width: 44,
-                    child: Text('From',
-                        style: HaiderText.label.copyWith(color: p.inkMuted)),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Column(
+                      children: [
+                        Container(
+                          width: 10,
+                          height: 10,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: p.primary,
+                          ),
+                        ),
+                        Container(width: 2, height: 40, color: p.border),
+                        Container(
+                          width: 10,
+                          height: 10,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: p.accent,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
+                  const SizedBox(width: HaiderSpacing.s12),
                   Expanded(
-                    child: Text(
-                      status.originText,
-                      style: HaiderText.section,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Pickup',
+                          style: HaiderText.label.copyWith(color: p.inkMuted),
+                        ),
+                        Text(
+                          status.originText,
+                          style: HaiderText.body.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: HaiderSpacing.s12),
+                        Text(
+                          'Drop-off',
+                          style: HaiderText.label.copyWith(color: p.inkMuted),
+                        ),
+                        Text(
+                          status.destinationText,
+                          style: HaiderText.body,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
                     ),
                   ),
                 ],
               ),
               const SizedBox(height: HaiderSpacing.s8),
               Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  SizedBox(
-                    width: 44,
-                    child: Text('To',
-                        style: HaiderText.label.copyWith(color: p.inkMuted)),
-                  ),
-                  Expanded(
-                    child: Text(
-                      status.destinationText,
-                      style: HaiderText.body,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: HaiderSpacing.s8),
-              Row(
-                children: [
-                  Icon(Icons.schedule_rounded,
+                  Icon(CupertinoIcons.clock,
                       size: 20, color: p.inkMuted),
                   const SizedBox(width: HaiderSpacing.s8),
                   Text(
                     formatDeparture(status.departureTime),
                     style: HaiderText.body,
                   ),
+                  const Spacer(),
+                  // The price is part of the decision: always on the card.
+                  if (status.askedFare != null ||
+                      status.estimatedFare != null)
+                    Text(
+                      'Rs ${(status.askedFare ?? status.estimatedFare)!.toStringAsFixed(0)}',
+                      style: HaiderText.section.copyWith(
+                        color: p.ink,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.3,
+                      ),
+                    ),
                 ],
               ),
               if (status.notes.isNotEmpty) ...[
@@ -254,25 +296,25 @@ class StatusCard extends StatelessWidget {
                     HaiderBadge(
                       label: 'Package OK',
                       kind: HaiderStatusKind.info,
-                      icon: Icons.inventory_2_rounded,
+                      icon: CupertinoIcons.cube_box,
                     ),
                   if (status.hasVehicle)
                     HaiderBadge(
                       label: status.vehicleDetails ?? 'Has vehicle',
                       kind: HaiderStatusKind.info,
-                      icon: Icons.directions_car_rounded,
+                      icon: CupertinoIcons.car_fill,
                     ),
                   if (status.fareSplit)
                     HaiderBadge(
                       label: 'Fare split',
                       kind: HaiderStatusKind.info,
-                      icon: Icons.payments_rounded,
+                      icon: CupertinoIcons.creditcard,
                     ),
                   if (status.genderPreference != GenderPreference.any)
                     HaiderBadge(
                       label: status.genderPreference.label,
                       kind: HaiderStatusKind.neutral,
-                      icon: Icons.group_rounded,
+                      icon: CupertinoIcons.person_2_fill,
                     ),
                 ],
               ),

@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:haider_ui/haider_ui.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../models/models.dart';
 import '../providers.dart';
+import '../widgets/pill.dart';
 
 String money(double value) => 'Rs ${value.toStringAsFixed(0)}';
 
@@ -124,7 +127,7 @@ class _FareEstimateScreenState extends ConsumerState<FareEstimateScreen> {
             ),
           ],
           const SizedBox(height: HaiderSpacing.s16),
-          HaiderButton(
+          Pill(
             label: 'Calculate fare',
             loading: _busy,
             onPressed: _busy ? null : _estimate,
@@ -162,7 +165,7 @@ class _FareResultCard extends StatelessWidget {
                   kind: result.hasSurge
                       ? HaiderStatusKind.warning
                       : HaiderStatusKind.success,
-                  icon: Icons.bolt_rounded,
+                  icon: CupertinoIcons.bolt_fill,
                 ),
               ],
             ),
@@ -286,7 +289,7 @@ class _PaymentScreenState extends ConsumerState<PaymentScreen> {
           if (_receipt != null) ...[
             _ReceiptCard(payment: _receipt!),
             const SizedBox(height: HaiderSpacing.s16),
-            HaiderButton(
+            Pill(
               label: 'Done',
               onPressed: () => Navigator.pop(context),
             ),
@@ -314,7 +317,9 @@ class _PaymentScreenState extends ConsumerState<PaymentScreen> {
               spacing: HaiderSpacing.s8,
               children: PaymentMethod.values.map((m) {
                 return HaiderChoiceChip(
-                  label: m.label,
+                  label: m == PaymentMethod.card
+                      ? 'Card (coming soon)'
+                      : m.label,
                   selected: _method == m,
                   onSelected: (_) => setState(() => _method = m),
                 );
@@ -345,7 +350,7 @@ class _PaymentScreenState extends ConsumerState<PaymentScreen> {
               ),
             ],
             const SizedBox(height: HaiderSpacing.s16),
-            HaiderButton(
+            Pill(
               label: 'Confirm payment',
               loading: _busy,
               onPressed: _busy ? null : _pay,
@@ -377,7 +382,7 @@ class _ReceiptCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Icon(Icons.check_circle_rounded,
+            const Icon(CupertinoIcons.checkmark_circle_fill,
                 color: Colors.green, size: 48),
             const SizedBox(height: HaiderSpacing.s8),
             Text('Payment recorded', textAlign: TextAlign.center, style: HaiderText.title),
@@ -419,6 +424,8 @@ class WalletScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final p = context.haider;
     final wallet = ref.watch(walletProvider);
+    // Same numbers as the Driver centre, so the wallet is not blind to them.
+    final driver = ref.watch(driverProfileProvider).valueOrNull;
     return Scaffold(
       appBar: AppBar(title: const Text('Wallet')),
       body: wallet.when(
@@ -440,10 +447,52 @@ class WalletScreen extends ConsumerWidget {
                         style: HaiderText.small.copyWith(color: p.inkMuted)),
                     const SizedBox(height: HaiderSpacing.s4),
                     Text(money(w.balance), style: HaiderText.display),
+                    if (w.commissionDue > 0) ...[
+                      const SizedBox(height: HaiderSpacing.s4),
+                      Text(
+                        'Commission due to Safar: ${money(w.commissionDue)}',
+                        style: HaiderText.small.copyWith(
+                          color: HaiderStatus.of(
+                            HaiderStatusKind.warning,
+                            p,
+                          ),
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                    if (driver != null && driver.tripsCompleted > 0) ...[
+                      const SizedBox(height: HaiderSpacing.s12),
+                      Wrap(
+                        spacing: HaiderSpacing.s8,
+                        runSpacing: HaiderSpacing.s8,
+                        children: [
+                          HaiderBadge(
+                            label: 'Today ${money(driver.earningsToday)}',
+                            kind: HaiderStatusKind.success,
+                            icon: CupertinoIcons.calendar,
+                          ),
+                          HaiderBadge(
+                            label: 'Week ${money(driver.earningsWeek)}',
+                            kind: HaiderStatusKind.info,
+                            icon: CupertinoIcons.calendar,
+                          ),
+                          HaiderBadge(
+                            label: '${driver.tripsCompleted} trips',
+                            kind: HaiderStatusKind.neutral,
+                            icon: CupertinoIcons.arrow_branch,
+                          ),
+                          HaiderBadge(
+                            label: 'Commission paid ${money(driver.commissionPaid)}',
+                            kind: HaiderStatusKind.warning,
+                            icon: CupertinoIcons.percent,
+                          ),
+                        ],
+                      ),
+                    ],
                     const SizedBox(height: HaiderSpacing.s16),
-                    HaiderButton(
+                    Pill(
                       label: 'Request withdrawal',
-                      icon: Icons.arrow_upward_rounded,
+                      icon: CupertinoIcons.arrow_up,
                       onPressed: () => _withdraw(context, ref, w.balance),
                     ),
                   ],
@@ -469,12 +518,12 @@ class WalletScreen extends ConsumerWidget {
                   child: ListTile(
                     leading: Icon(
                       isWithdrawal
-                          ? Icons.arrow_upward_rounded
+                          ? CupertinoIcons.arrow_up
                           : payment.method == PaymentMethod.wallet
-                              ? Icons.account_balance_wallet_rounded
+                              ? CupertinoIcons.creditcard
                               : payment.method == PaymentMethod.card
-                                  ? Icons.credit_card_rounded
-                                  : Icons.payments_rounded,
+                                  ? CupertinoIcons.creditcard
+                                  : CupertinoIcons.creditcard,
                       color: p.primary,
                     ),
                     title: Text(isWithdrawal
@@ -595,10 +644,10 @@ class _WithdrawalList extends ConsumerWidget {
                   child: ListTile(
                     leading: Icon(
                       w.isPending
-                          ? Icons.hourglass_top_rounded
+                          ? CupertinoIcons.clock
                           : w.status == 'approved'
-                              ? Icons.check_circle_rounded
-                              : Icons.cancel_rounded,
+                              ? CupertinoIcons.checkmark_circle_fill
+                              : CupertinoIcons.xmark_circle_fill,
                       color: w.isPending
                           ? p.primary
                           : w.status == 'approved'
@@ -656,15 +705,17 @@ class SafetyScreen extends ConsumerWidget {
                     style: HaiderText.small.copyWith(color: p.inkMuted),
                   ),
                   const SizedBox(height: HaiderSpacing.s16),
-                  HaiderButton(
+                  Pill(
                     label: 'Raise SOS',
-                    icon: Icons.sos_rounded,
+                    icon: CupertinoIcons.exclamationmark_triangle_fill,
                     onPressed: () => _raise(context, ref),
                   ),
                 ],
               ),
             ),
           ),
+          const SizedBox(height: HaiderSpacing.s16),
+          const _EmergencyContacts(),
           const SizedBox(height: HaiderSpacing.s24),
           Text('Your alerts', style: HaiderText.section),
           const SizedBox(height: HaiderSpacing.s8),
@@ -745,7 +796,11 @@ class SafetyScreen extends ConsumerWidget {
           .read(extrasRepoProvider)
           .raiseSos(message: message, userId: me.id);
       bumpRefresh(ref);
-      if (context.mounted) _showShare(context, event);
+      if (context.mounted) {
+        final contacts = ref.read(emergencyContactsProvider).valueOrNull ??
+            const <EmergencyContact>[];
+        _showShare(context, event, contacts);
+      }
     } catch (e) {
       if (context.mounted) {
         HaiderToast.show(context, friendly(e),
@@ -754,7 +809,11 @@ class SafetyScreen extends ConsumerWidget {
     }
   }
 
-  void _showShare(BuildContext context, SosEvent event) {
+  void _showShare(
+    BuildContext context,
+    SosEvent event,
+    List<EmergencyContact> contacts,
+  ) {
     final link = apiBaseUrl.isEmpty
         ? event.shareToken
         : '$apiBaseUrl/sos/share.php?token=${event.shareToken}';
@@ -769,6 +828,17 @@ class SafetyScreen extends ConsumerWidget {
             const Text('Share this live link with someone you trust:'),
             const SizedBox(height: 12),
             SelectableText(link, style: const TextStyle(fontSize: 13)),
+            if (contacts.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              const Text('Emergency contacts:'),
+              const SizedBox(height: 4),
+              ...contacts.map(
+                (c) => Text(
+                  '${c.name}${c.relation.isEmpty ? '' : ' (${c.relation})'} · ${c.phone}',
+                  style: const TextStyle(fontSize: 13),
+                ),
+              ),
+            ],
           ],
         ),
         actions: [
@@ -780,6 +850,15 @@ class SafetyScreen extends ConsumerWidget {
             child: const Text('Copy link'),
           ),
           FilledButton(
+            onPressed: () async {
+              await Share.share(
+                'SOS - I need help. This is my live location: $link',
+              );
+              if (context.mounted) Navigator.pop(context);
+            },
+            child: const Text('Share'),
+          ),
+          TextButton(
             onPressed: () => Navigator.pop(context),
             child: const Text('Close'),
           ),
@@ -801,7 +880,7 @@ class _SosTile extends StatelessWidget {
     return Card(
       child: ListTile(
         leading: Icon(
-          event.isResolved ? Icons.check_circle_rounded : Icons.sos_rounded,
+          event.isResolved ? CupertinoIcons.checkmark_circle_fill : CupertinoIcons.exclamationmark_triangle_fill,
           color: event.isResolved
               ? HaiderStatus.of(HaiderStatusKind.success, p)
               : HaiderStatus.of(HaiderStatusKind.danger, p),
@@ -813,6 +892,147 @@ class _SosTile extends StatelessWidget {
         trailing: event.isResolved
             ? null
             : TextButton(onPressed: onResolve, child: const Text('Resolve')),
+      ),
+    );
+  }
+}
+
+/// Trusted contacts saved for emergencies (max 5), shared with the SOS
+/// share dialog so the live link reaches the right people.
+class _EmergencyContacts extends ConsumerWidget {
+  const _EmergencyContacts();
+
+  Future<void> _add(BuildContext context, WidgetRef ref) async {
+    final name = TextEditingController();
+    final phone = TextEditingController();
+    final relation = TextEditingController();
+    final save = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Add emergency contact'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: name,
+              textCapitalization: TextCapitalization.words,
+              decoration: const InputDecoration(labelText: 'Name'),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: phone,
+              keyboardType: TextInputType.phone,
+              decoration: const InputDecoration(labelText: 'Phone'),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: relation,
+              decoration: const InputDecoration(
+                labelText: 'Relation (optional)',
+                hintText: 'Mother, friend, brother',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (save != true) return;
+    try {
+      await ref.read(emergencyContactsProvider.notifier).add(
+            name: name.text,
+            phone: phone.text,
+            relation: relation.text,
+          );
+      if (context.mounted) {
+        HaiderToast.show(
+          context,
+          'Emergency contact saved.',
+          kind: HaiderStatusKind.success,
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        HaiderToast.show(context, friendly(e),
+            kind: HaiderStatusKind.danger);
+      }
+    } finally {
+      name.dispose();
+      phone.dispose();
+      relation.dispose();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final p = context.haider;
+    final async = ref.watch(emergencyContactsProvider);
+    final contacts = async.valueOrNull ?? const <EmergencyContact>[];
+    final muted = HaiderText.small.copyWith(color: p.inkMuted);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(HaiderSpacing.s16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text('Emergency contacts', style: HaiderText.title),
+                ),
+                TextButton(
+                  onPressed:
+                      contacts.length >= 5 ? null : () => _add(context, ref),
+                  child: const Text('Add'),
+                ),
+              ],
+            ),
+            Text(
+              'Trusted people you can send your live SOS link to.',
+              style: muted,
+            ),
+            const SizedBox(height: HaiderSpacing.s8),
+            if (async.isLoading && contacts.isEmpty)
+              const Center(child: CircularProgressIndicator())
+            else if (contacts.isEmpty)
+              Text('No contacts saved yet.', style: muted)
+            else
+              ...contacts.map(
+                (c) => ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(
+                    CupertinoIcons.person_crop_circle_fill,
+                    color: p.primary,
+                  ),
+                  title: Text(c.name),
+                  subtitle: Text(
+                    [
+                      if (c.relation.isNotEmpty) c.relation,
+                      c.phone,
+                    ].join(' · '),
+                  ),
+                  trailing: IconButton(
+                    tooltip: 'Remove',
+                    icon: const Icon(CupertinoIcons.delete),
+                    onPressed: () => ref
+                        .read(emergencyContactsProvider.notifier)
+                        .remove(c.id),
+                  ),
+                ),
+              ),
+            if (contacts.length >= 5)
+              Text('Maximum of 5 contacts.', style: muted),
+          ],
+        ),
       ),
     );
   }

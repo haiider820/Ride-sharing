@@ -12,4 +12,10 @@ $payments = fetch_all(
      ORDER BY created_at DESC LIMIT 50',
     [(int) $user['id'], (int) $user['id']]
 );
-json_success(wallet_out($user, $payments));
+// Commission the driver still owes the platform on received fares.
+$commissionDue = (float) fetch_val(
+    "SELECT COALESCE(SUM(commission), 0) FROM payments
+     WHERE payee_id = ? AND status = 'paid' AND amount > 0",
+    [(int) $user['id']]
+);
+json_success(wallet_out($user, $payments, $commissionDue));

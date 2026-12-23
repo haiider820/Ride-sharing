@@ -31,6 +31,7 @@ $lng = (float) ($body['lng'] ?? 999);
 if ($lat < -90 || $lat > 90 || $lng < -180 || $lng > 180) {
     json_error('validation', 'Invalid coordinates.', 422);
 }
+require_pakistan($lat, $lng);
 q('UPDATE sos_events SET last_lat = ?, last_lng = ? WHERE id = ?', [$lat, $lng, (int) $event['id']]);
 $event = fetch_one('SELECT * FROM sos_events WHERE id = ?', [(int) $event['id']]);
 json_success(sos_out($event));

@@ -1,11 +1,13 @@
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:haider_ui/haider_ui.dart';
 
 import '../providers.dart';
 import 'user_photo.dart';
+import 'pill.dart';
 
 /// Open a private driver document (owner or admin only). The API returns
 /// 403 to anyone else, so the token is attached to the image request.
@@ -61,7 +63,7 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
         actions: [
           IconButton(
             tooltip: 'Retry',
-            icon: const Icon(Icons.refresh_rounded),
+            icon: const Icon(CupertinoIcons.arrow_clockwise),
             onPressed: () => setState(() => _future = _load()),
           ),
         ],
@@ -81,7 +83,7 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     const Icon(
-                      Icons.lock_outline_rounded,
+                      CupertinoIcons.lock,
                       size: 42,
                       color: Colors.white70,
                     ),
@@ -98,9 +100,9 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: HaiderSpacing.s16),
-                    HaiderButton.secondary(
+                    Pill.secondary(
                       label: 'Try again',
-                      icon: Icons.refresh_rounded,
+                      icon: CupertinoIcons.arrow_clockwise,
                       expand: false,
                       onPressed: () =>
                           setState(() => _future = _load()),

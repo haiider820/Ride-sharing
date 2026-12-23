@@ -21,4 +21,22 @@ if (in_array($status['status'], ['completed', 'cancelled', 'expired'], true)) {
 q("UPDATE ride_statuses SET status = 'cancelled' WHERE id = ?", [$id]);
 q('DELETE FROM ride_locations WHERE ride_status_id = ?', [$id]);
 q('DELETE FROM ride_location_points WHERE ride_status_id = ?', [$id]);
+$participants = array_map(
+    'intval',
+    array_column(
+        fetch_all(
+            "SELECT requester_id FROM ride_requests WHERE ride_status_id = ? AND status = 'accepted'",
+            [$id]
+        ),
+        'requester_id'
+    )
+);
+$participants[] = (int) $status['user_id'];
+publish_event(
+    'ride:' . $id,
+    'ride.updated',
+    ['ride_status_id' => $id, 'status' => 'cancelled'],
+    $participants
+);
+publish_event('public', 'feed.changed', ['ride_status_id' => $id]);
 json_success(['message' => 'Status cancelled.']);

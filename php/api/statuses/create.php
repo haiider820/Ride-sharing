@@ -20,5 +20,6 @@ $id = insert_row('ride_statuses', $data + [
     'status' => 'active',
 ]);
 $status = fetch_one('SELECT * FROM ride_statuses WHERE id = ?', [$id]);
+publish_event('public', 'feed.changed', ['ride_status_id' => $id]);
 
 json_success(ride_status_out($status, $user, $user), 201);

@@ -1,11 +1,13 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:haider_ui/haider_ui.dart';
 import 'package:latlong2/latlong.dart';
 
+import '../core/geo_bounds.dart';
 import '../models/models.dart';
 import '../providers.dart';
 
@@ -84,8 +86,9 @@ class _SosMapScreenState extends ConsumerState<SosMapScreen> {
           FlutterMap(
             mapController: _map,
             options: MapOptions(
-              initialCenter: point ?? const LatLng(30.3753, 69.3451),
+              initialCenter: point ?? pakistanCenter,
               initialZoom: point == null ? 6 : 15,
+              cameraConstraint: pakistanCameraConstraint,
             ),
             children: [
               TileLayer(
@@ -130,7 +133,7 @@ class _SosMapScreenState extends ConsumerState<SosMapScreen> {
                             ),
                           ),
                           Icon(
-                            Icons.sos_rounded,
+                            CupertinoIcons.exclamationmark_triangle_fill,
                             size: 38,
                             color: HaiderStatus.of(
                               HaiderStatusKind.danger,

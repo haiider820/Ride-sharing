@@ -3,12 +3,14 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:haider_ui/haider_ui.dart';
 import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 
+import '../core/geo_bounds.dart';
 import '../core/location.dart';
 import '../models/models.dart';
 import '../providers.dart';
@@ -164,10 +166,21 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     }
   }
 
+  bool _fittedParticipants = false;
+
   void _fitMap() {
-    final points = [
+    final points = <LatLng>[
       if (_origin != null) _origin!,
       if (_destination != null) _destination!,
+      // Once someone shares a position, their marker and trail are part of
+      // the picture too - otherwise "You" can sit off-screen.
+      if (_fittedParticipants) ...[
+        if (_me != null) _me!,
+        for (final other in _others.values) LatLng(other.lat, other.lng),
+        for (final other in _others.values)
+          for (final point in other.trail) LatLng(point.lat, point.lng),
+        for (final point in _myTrail) LatLng(point.lat, point.lng),
+      ],
     ];
     if (points.length < 2) return;
     final lats = points.map((p) => p.latitude).toList();
@@ -246,6 +259,10 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                 .map((t) => MapEntry(t.userId, t)),
           );
       });
+      if (!_fittedParticipants && (_others.isNotEmpty || _myTrail.isNotEmpty)) {
+        _fittedParticipants = true;
+        _fitMap();
+      }
     } catch (_) {
       // Offline: keep the last known positions.
     }
@@ -299,7 +316,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
           width: 40,
           height: 40,
           child: const Icon(
-            Icons.trip_origin_rounded,
+            CupertinoIcons.circle_fill,
             color: Colors.green,
             size: 32,
           ),
@@ -310,7 +327,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
           width: 40,
           height: 40,
           child: const Icon(
-            Icons.location_on_rounded,
+            CupertinoIcons.location_fill,
             color: Colors.red,
             size: 36,
           ),
@@ -321,7 +338,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
           width: 140,
           height: 74,
           alignment: Alignment.bottomCenter,
-          child: _personMarker('You', Icons.my_location_rounded, Colors.blue),
+          child: _personMarker('You', CupertinoIcons.location_fill, Colors.blue),
         ),
       for (final other in _others.values)
         Marker(
@@ -331,7 +348,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
           alignment: Alignment.bottomCenter,
           child: _personMarker(
             other.name,
-            Icons.directions_car_rounded,
+            CupertinoIcons.car_fill,
             Colors.orange,
           ),
         ),
@@ -342,9 +359,10 @@ class _MapScreenState extends ConsumerState<MapScreen> {
         children: [
           FlutterMap(
             mapController: _map,
-            options: const MapOptions(
-              initialCenter: LatLng(30.3753, 69.3451),
+            options: MapOptions(
+              initialCenter: const LatLng(30.3753, 69.3451),
               initialZoom: 5.5,
+              cameraConstraint: pakistanCameraConstraint,
             ),
             children: [
               TileLayer(
@@ -420,7 +438,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                           child: Row(
                             children: [
                               const Icon(
-                                Icons.circle,
+                                CupertinoIcons.circle,
                                 size: 10,
                                 color: Colors.orange,
                               ),
@@ -442,7 +460,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                           child: Row(
                             children: [
                               const Icon(
-                                Icons.circle,
+                                CupertinoIcons.circle,
                                 size: 10,
                                 color: Colors.blue,
                               ),

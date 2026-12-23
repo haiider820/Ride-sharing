@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:haider_ui/haider_ui.dart';
 
 import '../models/models.dart';
 import '../providers.dart';
 import '../screens/sos_map.dart';
+import 'pill.dart';
 
 /// Shown to everyone on a ride while an SOS is open: who raised it and a
 /// button to the live map. This is how the companion sees the SOS after the
@@ -32,7 +34,7 @@ class RideSosBanner extends ConsumerWidget {
                 Row(
                   children: [
                     Icon(
-                      Icons.sos_rounded,
+                      CupertinoIcons.exclamationmark_triangle_fill,
                       color: HaiderStatus.of(HaiderStatusKind.danger, p),
                     ),
                     const SizedBox(width: HaiderSpacing.s8),
@@ -47,9 +49,9 @@ class RideSosBanner extends ConsumerWidget {
                   ],
                 ),
                 const SizedBox(height: HaiderSpacing.s8),
-                HaiderButton.secondary(
+                Pill.secondary(
                   label: 'Open live map',
-                  icon: Icons.map_rounded,
+                  icon: CupertinoIcons.map,
                   expand: false,
                   onPressed: () => Navigator.push(
                     context,
