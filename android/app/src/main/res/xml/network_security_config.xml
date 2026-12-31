@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Trusts the system CAs plus the CO-Ride API's self-signed certificate
+     (res/raw/co_ride_ca.crt), and forbids cleartext traffic entirely. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/co_ride_ca" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
