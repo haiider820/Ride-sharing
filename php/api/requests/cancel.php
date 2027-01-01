@@ -14,6 +14,7 @@
 declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/lib/bootstrap.php';
+require_once dirname(__DIR__) . '/lib/ledger.php';
 
 require_method('POST');
 
@@ -114,11 +115,22 @@ try {
 
         if ($late) {
             if ($payPenalty) {
+                // Fee moves companion -> driver (it was previously
+                // debited and recorded as driver earnings without ever
+                // being credited). Both sides ledgered.
+                $driver = fetch_one(
+                    'SELECT wallet_balance FROM users WHERE id = ? FOR UPDATE',
+                    [(int) $ride['user_id']]
+                );
                 q(
                     'UPDATE users SET wallet_balance = wallet_balance - ? WHERE id = ?',
                     [$penalty, (int) $user['id']]
                 );
-                insert_row('payments', [
+                q(
+                    'UPDATE users SET wallet_balance = wallet_balance + ? WHERE id = ?',
+                    [$penalty, (int) $ride['user_id']]
+                );
+                $penaltyPaymentId = insert_row('payments', [
                     'ride_status_id' => (int) $ride['id'],
                     'payer_id' => (int) $user['id'],
                     'payee_id' => (int) $ride['user_id'],
@@ -128,6 +140,14 @@ try {
                     'status' => 'paid',
                     'reference' => 'LATE-' . strtoupper(bin2hex(random_bytes(4))),
                 ]);
+                ledger_record(db(), (int) $user['id'], 'late_cancel_fee',
+                    -rupees_to_paisa($penalty),
+                    rupees_to_paisa((float) $wallet['wallet_balance'] - $penalty),
+                    'payment', $penaltyPaymentId, (int) $user['id']);
+                ledger_record(db(), (int) $ride['user_id'], 'late_cancel_fee_credit',
+                    rupees_to_paisa($penalty),
+                    rupees_to_paisa((float) $driver['wallet_balance'] + $penalty),
+                    'payment', $penaltyPaymentId, (int) $user['id']);
             } else {
                 q(
                     'UPDATE users SET late_cancels = late_cancels + 1 WHERE id = ?',

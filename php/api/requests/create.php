@@ -139,7 +139,15 @@ if ($type === 'package') {
     $data['dropoff_contact'] = sanitise_free_text((string) ($body['dropoff_contact'] ?? ''), 60) ?: null;
 }
 
-$id = insert_row('ride_requests', $data);
+try {
+    $id = insert_row('ride_requests', $data);
+} catch (PDOException $e) {
+    // uq_req_pending_pair: a parallel duplicate lost the race.
+    if ((string) $e->getCode() === '23000') {
+        json_error('duplicate', 'You already have a pending request for this ride.', 409);
+    }
+    throw $e;
+}
 publish_event(
     'ride:' . $statusId,
     'request.created',

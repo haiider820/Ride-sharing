@@ -59,7 +59,15 @@ function cleanup(PDO $pdo): void
     $pdo->exec("DELETE FROM blocks WHERE blocker_id IN ($in) OR blocked_id IN ($in)");
     $pdo->exec("DELETE FROM refresh_tokens WHERE user_id IN ($in)");
     $pdo->exec("DELETE FROM device_tokens WHERE user_id IN ($in)");
+    $pdo->exec("DELETE FROM sos_notifications WHERE sos_id IN (SELECT id FROM sos_events WHERE user_id IN ($in))");
     $pdo->exec("DELETE FROM sos_events WHERE user_id IN ($in)");
+    $pdo->exec("DELETE FROM wallet_ledger WHERE user_id IN ($in)");
+    $pdo->exec("DELETE FROM auth_tokens WHERE user_id IN ($in)");
+    $pdo->exec("DELETE FROM emergency_contacts WHERE user_id IN ($in)");
+    $pdo->exec("DELETE FROM favorites WHERE user_id IN ($in) OR favorite_user_id IN ($in)");
+    $pdo->exec("DELETE FROM driver_presence WHERE user_id IN ($in)");
+    $pdo->exec("DELETE FROM hail_bids WHERE driver_id IN ($in) OR hail_id IN (SELECT id FROM hail_requests WHERE rider_id IN ($in))");
+    $pdo->exec("DELETE FROM hail_requests WHERE rider_id IN ($in)");
     $pdo->exec("DELETE FROM payments WHERE payer_id IN ($in) OR payee_id IN ($in)");
     $pdo->exec("DELETE FROM withdrawal_requests WHERE user_id IN ($in)");
     $pdo->exec("DELETE FROM ride_statuses WHERE user_id IN ($in)");

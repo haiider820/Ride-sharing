@@ -5,6 +5,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/includes/auth.php';
 require_once __DIR__ . '/includes/csrf.php';
 require_once __DIR__ . '/includes/audit.php';
+require_once dirname(__DIR__) . '/api/lib/ledger.php';
 
 $admin = require_admin_session();
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
@@ -43,9 +44,14 @@ switch ($action) {
         break;
     case 'wallet':
         $delta = round((float) ($_POST['amount'] ?? 0), 2);
-        update_row('users', $id, [
-            'wallet_balance' => max(0.0, round((float) $user['wallet_balance'] + $delta, 2)),
-        ]);
+        $newBalance = max(0.0, round((float) $user['wallet_balance'] + $delta, 2));
+        update_row('users', $id, ['wallet_balance' => $newBalance]);
+        $deltaPaisa = rupees_to_paisa($newBalance)
+            - rupees_to_paisa((float) $user['wallet_balance']);
+        if ($deltaPaisa !== 0) {
+            ledger_record(db(), $id, 'admin_adjustment', $deltaPaisa,
+                rupees_to_paisa($newBalance), 'user', $id, (int) $admin['id']);
+        }
         admin_audit('user.wallet_delta', 'user', $id,
             $user['email'] . ' delta ' . $delta);
         header('Location: users.php?msg=wallet');

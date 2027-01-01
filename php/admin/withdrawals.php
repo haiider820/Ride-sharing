@@ -5,6 +5,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/includes/auth.php';
 require_once __DIR__ . '/includes/csrf.php';
 require_once __DIR__ . '/includes/audit.php';
+require_once dirname(__DIR__) . '/api/lib/ledger.php';
 
 $admin = require_admin_session();
 
@@ -33,45 +34,87 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $error = 'That request was already decided.';
                 $pdo->rollBack();
             } else {
+                // Same money rules as the admin API: requests filed after
+                // the hold migration already moved balance -> held, so
+                // approve drains the hold and reject releases it. Legacy
+                // requests (hold_applied = 0) debit on approve as before.
+                $ownerId = (int) $request['user_id'];
+                $amount = round((float) $request['amount'], 2);
+                $held = (int) ($request['hold_applied'] ?? 0) === 1;
+                $owner = fetch_one(
+                    'SELECT wallet_balance, wallet_held FROM users WHERE id = ? FOR UPDATE',
+                    [$ownerId]
+                );
+                $balance = (float) $owner['wallet_balance'];
+                $ok = true;
                 if ($action === 'approve') {
-                    $owner = fetch_one(
-                        'SELECT wallet_balance FROM users WHERE id = ? FOR UPDATE',
-                        [(int) $request['user_id']]
-                    );
-                    if ((float) $owner['wallet_balance'] < (float) $request['amount']) {
+                    if ($held) {
+                        $pay = q(
+                            'UPDATE users SET wallet_held = wallet_held - ?
+                             WHERE id = ? AND wallet_held >= ?',
+                            [$amount, $ownerId, $amount]
+                        );
+                        $ok = $pay->rowCount() === 1;
+                        if ($ok) {
+                            ledger_record($pdo, $ownerId, 'withdrawal_payout', 0,
+                                rupees_to_paisa($balance), 'withdrawal', $id, (int) $admin['id']);
+                        }
+                    } else {
+                        $pay = q(
+                            'UPDATE users SET wallet_balance = wallet_balance - ?
+                             WHERE id = ? AND wallet_balance >= ?',
+                            [$amount, $ownerId, $amount]
+                        );
+                        $ok = $pay->rowCount() === 1;
+                        if ($ok) {
+                            ledger_record($pdo, $ownerId, 'withdrawal_payout',
+                                -rupees_to_paisa($amount),
+                                rupees_to_paisa($balance - $amount),
+                                'withdrawal', $id, (int) $admin['id']);
+                        }
+                    }
+                    if (!$ok) {
                         $error = 'The user no longer has enough balance.';
                         $pdo->rollBack();
                     } else {
-                        q(
-                            'UPDATE users SET wallet_balance = wallet_balance - ? WHERE id = ?',
-                            [(float) $request['amount'], (int) $request['user_id']]
-                        );
                         insert_row('payments', [
                             'ride_status_id' => null,
-                            'payer_id' => (int) $request['user_id'],
+                            'payer_id' => $ownerId,
                             'payee_id' => null,
-                            'amount' => -(float) $request['amount'],
+                            'amount' => -$amount,
                             'commission' => 0,
                             'method' => 'wallet',
                             'status' => 'paid',
                             'reference' => 'WDR-' . strtoupper(bin2hex(random_bytes(4))),
                         ]);
-                        q(
-                            "UPDATE withdrawal_requests SET status = 'approved', note = ?, admin_id = ?, decided_at = NOW() WHERE id = ?",
-                            [$note, (int) $admin['id'], $id]
-                        );
-                        $pdo->commit();
-                    admin_audit('withdrawal.reject', 'withdrawal', $id,
-                        'amount ' . $request['amount']);
-                        admin_audit('withdrawal.approve', 'withdrawal', $id,
-                            'amount ' . $request['amount']);
                     }
-                } else {
+                } elseif ($held) {
+                    $rel = q(
+                        'UPDATE users
+                         SET wallet_held = wallet_held - ?,
+                             wallet_balance = wallet_balance + ?
+                         WHERE id = ? AND wallet_held >= ?',
+                        [$amount, $amount, $ownerId, $amount]
+                    );
+                    $ok = $rel->rowCount() === 1;
+                    if ($ok) {
+                        ledger_record($pdo, $ownerId, 'withdrawal_release',
+                            rupees_to_paisa($amount),
+                            rupees_to_paisa($balance + $amount),
+                            'withdrawal', $id, (int) $admin['id']);
+                    } else {
+                        $error = 'Held funds for this request are missing.';
+                        $pdo->rollBack();
+                    }
+                }
+                if ($ok) {
                     q(
-                        "UPDATE withdrawal_requests SET status = 'rejected', note = ?, admin_id = ?, decided_at = NOW() WHERE id = ?",
-                        [$note, (int) $admin['id'], $id]
+                        "UPDATE withdrawal_requests SET status = ?, note = ?, admin_id = ?, decided_at = NOW() WHERE id = ?",
+                        [$action === 'approve' ? 'approved' : 'rejected', $note, (int) $admin['id'], $id]
                     );
                     $pdo->commit();
+                    admin_audit('withdrawal.' . $action, 'withdrawal', $id,
+                        'amount ' . $request['amount']);
                 }
             }
         } catch (Throwable $e) {
