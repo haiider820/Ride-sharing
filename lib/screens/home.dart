@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' show Random;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart'
@@ -43,6 +44,16 @@ class _HomeShellState extends ConsumerState<HomeShell>
     with WidgetsBindingObserver {
   int _tab = 0;
   Timer? _poll;
+
+  /// Coalesces bursts of realtime events into one refresh. A single
+  /// public event otherwise makes every connected client fire the full
+  /// 5-12 request bundle in the same millisecond (thundering herd);
+  /// 800ms + up to 700ms of jitter spreads that out without a delay a
+  /// user can notice. Capped so a steady event stream cannot starve
+  /// the refresh.
+  Timer? _wsRefreshDebounce;
+  DateTime? _wsRefreshFirstAt;
+  final Random _jitter = Random();
   WsClient? _ws;
   bool _wsConnected = false;
   late final PageController _pageController;
@@ -664,7 +675,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
     final client = WsClient(
       endpoint: endpoint,
       tokenProvider: () => ref.read(sessionStoreProvider).readAccessToken(),
-      onEvent: (_) => _refreshNow(),
+      onEvent: (_) => _scheduleWsRefresh(),
       onConnectionChanged: (connected) {
         if (!mounted) return;
         setState(() => _wsConnected = connected);
@@ -687,6 +698,26 @@ class _HomeShellState extends ConsumerState<HomeShell>
   // within seconds and no screen ever flashes a skeleton. bumpBadges()
   // still drives the lightweight counts (and the providers that keep the
   // old tick pattern).
+  void _scheduleWsRefresh() {
+    final now = DateTime.now();
+    _wsRefreshFirstAt ??= now;
+    if (_wsRefreshDebounce?.isActive ?? false) {
+      if (now.difference(_wsRefreshFirstAt!) <
+          const Duration(milliseconds: 2000)) {
+        _wsRefreshDebounce!.cancel();
+      } else {
+        return; // already waiting long enough; let it fire
+      }
+    }
+    _wsRefreshDebounce = Timer(
+      Duration(milliseconds: 800 + _jitter.nextInt(700)),
+      () {
+        _wsRefreshFirstAt = null;
+        if (mounted) _refreshNow();
+      },
+    );
+  }
+
   void _refreshNow() {
     if (!mounted) return;
     // Keep driver presence fresh while online, wherever the driver is - the
@@ -698,12 +729,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
           DateTime.now().difference(_lastPresenceBeat) >
               const Duration(minutes: 2)) {
         _lastPresenceBeat = DateTime.now();
-        ref.read(myPresenceProvider.notifier).goOnline(
-              lat: presence.lat,
-              lng: presence.lng,
-              vehicleType: presence.vehicleType,
-              seatsAvailable: presence.seatsAvailable,
-            );
+        _presenceBeat(presence);
       }
     }
     // Only providers already alive are refreshed: a tab that was never
@@ -741,6 +767,40 @@ class _HomeShellState extends ConsumerState<HomeShell>
     bumpBadges(ref);
   }
 
+  /// Presence heartbeat with a fresh GPS fix. Same 2-minute cadence as
+  /// before (no new timer); the old code re-sent the coordinates from
+  /// when the driver first went online, so a moving driver matched at a
+  /// stale spot. Any failure keeps the previous coordinates silently,
+  /// and permission is never requested from a heartbeat.
+  Future<void> _presenceBeat(DriverPresence presence) async {
+    var lat = presence.lat;
+    var lng = presence.lng;
+    try {
+      final permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.whileInUse ||
+          permission == LocationPermission.always) {
+        final position = await currentPosition(
+          timeout: const Duration(seconds: 5),
+          accuracy: LocationAccuracy.medium,
+        );
+        if (position != null &&
+            inPakistan(LatLng(position.latitude, position.longitude))) {
+          lat = position.latitude;
+          lng = position.longitude;
+        }
+      }
+    } catch (_) {
+      // Keep the stale coordinates; the next beat retries.
+    }
+    if (!mounted) return;
+    await ref.read(myPresenceProvider.notifier).goOnline(
+          lat: lat,
+          lng: lng,
+          vehicleType: presence.vehicleType,
+          seatsAvailable: presence.seatsAvailable,
+        );
+  }
+
   void _startPoll() {
     _poll?.cancel();
     // A live socket makes the poll a safety net, not the primary channel.
@@ -751,6 +811,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
   @override
   void dispose() {
     _poll?.cancel();
+    _wsRefreshDebounce?.cancel();
     _ws?.dispose();
     _tracker.dispose();
     _pageController.dispose();
@@ -773,6 +834,8 @@ class _HomeShellState extends ConsumerState<HomeShell>
     } else {
       _poll?.cancel();
       _poll = null;
+      _wsRefreshDebounce?.cancel();
+      _wsRefreshFirstAt = null;
       _ws?.dispose();
       _ws = null;
       _wsConnected = false;

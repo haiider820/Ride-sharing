@@ -4,6 +4,12 @@
  *
  * Accepted requests can be withdrawn too ("leave the ride"): the seat is
  * freed and the ride reopens in the feed. The chat stays for history.
+ *
+ * Race-safe: ride and request rows are locked (ride first, the same
+ * order requests/accept.php uses) and rechecked inside the transaction,
+ * and the status flip is a conditional UPDATE whose rowCount is the
+ * claim - a double-tap or parallel cancel can no longer free the seat
+ * twice or charge the late penalty twice.
  */
 declare(strict_types=1);
 
@@ -25,40 +31,89 @@ if ((int) $request['requester_id'] !== (int) $user['id']) {
 if (!in_array($request['status'], ['pending', 'accepted'], true)) {
     json_error('validation', 'Only a pending or accepted request can be cancelled.', 400);
 }
-
 $reason = sanitise_free_text((string) ($body['reason'] ?? ''), 120);
 
-if ($request['status'] === 'accepted') {
-    $ride = fetch_one('SELECT * FROM ride_statuses WHERE id = ?', [(int) $request['ride_status_id']]);
-    if ($ride === null || in_array($ride['status'], ['completed', 'cancelled', 'expired'], true)) {
-        json_error('closed', 'This ride is already over.', 400);
+$wasAccepted = false;
+$late = false;
+$penalty = 0.0;
+$payPenalty = false;
+
+db()->beginTransaction();
+try {
+    $ride = fetch_one(
+        'SELECT * FROM ride_statuses WHERE id = ? FOR UPDATE',
+        [(int) $request['ride_status_id']]
+    );
+    $request = fetch_one('SELECT * FROM ride_requests WHERE id = ? FOR UPDATE', [$id]);
+    if ($request === null || (int) $request['requester_id'] !== (int) $user['id']
+        || !in_array($request['status'], ['pending', 'accepted'], true)) {
+        db()->rollBack();
+        json_error('validation', 'Only a pending or accepted request can be cancelled.', 400);
     }
 
-    // Last-minute opt-out policy: inside 3 hours of departure, leaving
-    // either pays a 20% fee to the driver or marks the profile so other
-    // drivers can see the person bailed at the last moment.
-    $late = strtotime((string) $ride['departure_time']) - time() < 3 * 3600;
-    $fare = (float) ($request['offer_fare'] ?? $ride['asked_fare'] ?? $ride['estimated_fare'] ?? 0);
-    $penalty = $late ? round($fare * 0.2, 2) : 0.0;
-    $payPenalty = $late && !empty($body['pay_penalty']);
+    if ($request['status'] === 'pending') {
+        $claimed = q(
+            "UPDATE ride_requests SET status = 'cancelled', cancel_reason = ?
+             WHERE id = ? AND status = 'pending'",
+            [$reason !== '' ? $reason : 'Cancelled by requester', $id]
+        );
+        if ($claimed->rowCount() !== 1) {
+            db()->rollBack();
+            json_error('validation', 'Only a pending or accepted request can be cancelled.', 400);
+        }
+        db()->commit();
+    } else {
+        $wasAccepted = true;
+        if ($ride === null || in_array($ride['status'], ['completed', 'cancelled', 'expired'], true)) {
+            db()->rollBack();
+            json_error('closed', 'This ride is already over.', 400);
+        }
 
-    db()->beginTransaction();
-    try {
+        // Last-minute opt-out policy: inside 3 hours of departure, leaving
+        // either pays a 20% fee to the driver or marks the profile so other
+        // drivers can see the person bailed at the last moment.
+        $late = strtotime((string) $ride['departure_time']) - time() < 3 * 3600;
+        $fare = (float) ($request['offer_fare'] ?? $ride['asked_fare'] ?? $ride['estimated_fare'] ?? 0);
+        $penalty = $late ? round($fare * 0.2, 2) : 0.0;
+        $payPenalty = $late && !empty($body['pay_penalty']);
+
+        if ($payPenalty) {
+            $wallet = fetch_one(
+                'SELECT wallet_balance FROM users WHERE id = ? FOR UPDATE',
+                [(int) $user['id']]
+            );
+            if ((float) $wallet['wallet_balance'] < $penalty) {
+                db()->rollBack();
+                json_error(
+                    'validation',
+                    'Not enough wallet balance for the late cancellation fee (Rs '
+                    . number_format($penalty, 0) . ').',
+                    400
+                );
+            }
+        }
+
+        // The claim: exactly one caller flips accepted -> cancelled, and
+        // only that caller frees seats / applies the penalty below.
+        $claimed = q(
+            "UPDATE ride_requests SET status = 'cancelled', cancel_reason = ?
+             WHERE id = ? AND status = 'accepted'",
+            [
+                $late
+                    ? ($payPenalty
+                        ? 'Left late - cancellation fee paid'
+                        : 'Left the ride at the last moment')
+                    : ($reason !== '' ? $reason : 'Left the ride'),
+                $id,
+            ]
+        );
+        if ($claimed->rowCount() !== 1) {
+            db()->rollBack();
+            json_error('validation', 'Only a pending or accepted request can be cancelled.', 400);
+        }
+
         if ($late) {
             if ($payPenalty) {
-                $wallet = fetch_one(
-                    'SELECT wallet_balance FROM users WHERE id = ? FOR UPDATE',
-                    [(int) $user['id']]
-                );
-                if ((float) $wallet['wallet_balance'] < $penalty) {
-                    db()->rollBack();
-                    json_error(
-                        'validation',
-                        'Not enough wallet balance for the late cancellation fee (Rs '
-                        . number_format($penalty, 0) . ').',
-                        400
-                    );
-                }
                 q(
                     'UPDATE users SET wallet_balance = wallet_balance - ? WHERE id = ?',
                     [$penalty, (int) $user['id']]
@@ -88,39 +143,24 @@ if ($request['status'] === 'accepted') {
                 "UPDATE ride_statuses
                  SET status = CASE WHEN companions_accepted <= ? THEN 'active' ELSE 'matched' END,
                      companions_accepted = GREATEST(companions_accepted - ?, 0)
-                 WHERE id = ?",
+                 WHERE id = ? AND status IN ('active', 'matched', 'full')",
                 [$seats, $seats, (int) $ride['id']]
             );
         }
-        q(
-            "UPDATE ride_requests SET status = 'cancelled', cancel_reason = ? WHERE id = ?",
-            [
-                $late
-                    ? ($payPenalty
-                        ? 'Left late - cancellation fee paid'
-                        : 'Left the ride at the last moment')
-                    : ($reason !== '' ? $reason : 'Left the ride'),
-                $id,
-            ]
-        );
         db()->commit();
-    } catch (Throwable $e) {
-        if (db()->inTransaction()) {
-            db()->rollBack();
-        }
-        throw $e;
     }
-    $request = fetch_one('SELECT * FROM ride_requests WHERE id = ?', [$id]);
-    $out = request_payload($request, $user);
+} catch (Throwable $e) {
+    if (db()->inTransaction()) {
+        db()->rollBack();
+    }
+    throw $e;
+}
+
+$request = fetch_one('SELECT * FROM ride_requests WHERE id = ?', [$id]);
+$out = request_payload($request, $user);
+if ($wasAccepted) {
     $out['late_cancel'] = $late;
     $out['late_penalty'] = $penalty;
     $out['late_penalty_paid'] = $payPenalty;
-    json_success($out);
-} else {
-    q(
-        "UPDATE ride_requests SET status = 'cancelled', cancel_reason = ? WHERE id = ?",
-        [$reason !== '' ? $reason : 'Cancelled by requester', $id]
-    );
 }
-$request = fetch_one('SELECT * FROM ride_requests WHERE id = ?', [$id]);
-json_success(request_payload($request, $user));
+json_success($out);

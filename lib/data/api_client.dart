@@ -34,6 +34,12 @@ class ApiClient {
   final SessionStore session;
   final http.Client _http;
 
+  /// The one in-flight token refresh, shared by every concurrent 401.
+  /// Without this, parallel requests each rotate the refresh token and
+  /// the losers fail with spurious 401s (and, with server-side reuse
+  /// detection, could look like token theft).
+  Future<bool>? _refreshInFlight;
+
   Uri _uri(String path, [Map<String, String>? query]) {
     final base = baseUrl.endsWith('/') ? baseUrl.substring(0, baseUrl.length - 1) : baseUrl;
     return Uri.parse('$base$path').replace(
@@ -73,15 +79,28 @@ class ApiClient {
     return response;
   }
 
-  Future<bool> _refresh() async {
+  Future<bool> _refresh() {
+    final inFlight = _refreshInFlight;
+    if (inFlight != null) return inFlight;
+    final future = _doRefresh();
+    _refreshInFlight = future;
+    future.whenComplete(() {
+      if (identical(_refreshInFlight, future)) _refreshInFlight = null;
+    });
+    return future;
+  }
+
+  Future<bool> _doRefresh() async {
     final refreshToken = await session.readRefreshToken();
     if (refreshToken == null) return false;
     try {
-      final response = await _http.post(
-        _uri('/auth/refresh.php'),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({'refresh_token': refreshToken}),
-      );
+      final response = await _http
+          .post(
+            _uri('/auth/refresh.php'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'refresh_token': refreshToken}),
+          )
+          .timeout(const Duration(seconds: 20));
       if (response.statusCode != 200) return false;
       final decoded = jsonDecode(response.body);
       final data = decoded is Map<String, dynamic> && decoded['ok'] == true

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/includes/auth.php';
 require_once __DIR__ . '/includes/csrf.php';
+require_once __DIR__ . '/includes/audit.php';
 
 $admin = require_admin_session();
 
@@ -17,6 +18,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'status' => $decision,
             'admin_note' => mb_substr($note, 0, 500),
         ]);
+        admin_audit('report.' . $decision, 'report', $id);
     }
     header('Location: reports.php?status=' . urlencode((string) ($_GET['status'] ?? 'open')));
     exit;

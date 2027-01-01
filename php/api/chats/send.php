@@ -24,6 +24,13 @@ if ((int) $chat['user_a_id'] !== (int) $user['id']
     && (int) $chat['user_b_id'] !== (int) $user['id']) {
     json_error('forbidden', 'Not your chat.', 403);
 }
+// A block stops the existing chat too, in either direction.
+$otherId = (int) $chat['user_a_id'] === (int) $user['id']
+    ? (int) $chat['user_b_id']
+    : (int) $chat['user_a_id'];
+if (blocked_pair_exists((int) $user['id'], $otherId)) {
+    json_error('forbidden', 'You cannot message this person.', 403);
+}
 
 // Ended rides move their chat to history: it stays readable, not writable.
 $ride = fetch_one(
@@ -58,5 +65,9 @@ publish_event(
     ],
     [(int) $chat['user_a_id'], (int) $chat['user_b_id']]
 );
-$message = fetch_one('SELECT * FROM chat_messages WHERE id = ?', [$mid]);
-json_success(message_out($message), 201);
+json_success(message_out([
+    'id' => $mid,
+    'sender_id' => (int) $user['id'],
+    'body' => $text,
+    'created_at' => date('Y-m-d H:i:s'),
+]), 201);

@@ -27,14 +27,49 @@ const DEFAULT_RULE = [
     'commission_percent' => 15.0,
 ];
 
+/**
+ * The single fare rule row, cached: per-request static, plus APCu for
+ * 60s when the extension is present. Every estimate/bid/hail serialise
+ * used to re-read this row; now a whole request (or, with APCu, a whole
+ * minute of requests) costs at most one query.
+ *
+ * An admin fare edit therefore takes up to 60s to reach estimates on
+ * APCu hosts. The admin update endpoint can call fare_rule_cache_clear()
+ * to make its own change visible immediately.
+ */
+function fare_rule_cache_key(): string
+{
+    return 'safar_fare_rule:' . (defined('DB_NAME') ? DB_NAME : 'default');
+}
+
+function fare_rule_cache_clear(): void
+{
+    $GLOBALS['safar_fare_rule'] = null;
+    if (function_exists('apcu_delete')) {
+        apcu_delete(fare_rule_cache_key());
+    }
+}
+
 function get_or_create_rule(): array
 {
+    if (($GLOBALS['safar_fare_rule'] ?? null) !== null) {
+        return $GLOBALS['safar_fare_rule'];
+    }
+    if (function_exists('apcu_fetch')) {
+        $hit = apcu_fetch(fare_rule_cache_key());
+        if (is_array($hit) && isset($hit['base_fare'])) {
+            return $GLOBALS['safar_fare_rule'] = $hit;
+        }
+    }
     $rule = fetch_one('SELECT * FROM fare_rules ORDER BY id LIMIT 1');
     if ($rule === null) {
         insert_row('fare_rules', DEFAULT_RULE);
         $rule = fetch_one('SELECT * FROM fare_rules ORDER BY id LIMIT 1');
     }
-    return $rule;
+    if (function_exists('apcu_store')) {
+        apcu_store(fare_rule_cache_key(), $rule, 60);
+    }
+    return $GLOBALS['safar_fare_rule'] = $rule;
 }
 
 function vehicle_multiplier(array $rule, string $vehicleType): float

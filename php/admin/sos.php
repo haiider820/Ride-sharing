@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/includes/auth.php';
 require_once __DIR__ . '/includes/csrf.php';
+require_once __DIR__ . '/includes/audit.php';
 
 $admin = require_admin_session();
 
@@ -12,6 +13,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $id = (int) ($_POST['id'] ?? 0);
     if ($id > 0) {
         q("UPDATE sos_events SET status = 'resolved' WHERE id = ?", [$id]);
+        try {
+            q('UPDATE sos_events SET share_expires_at = NOW() WHERE id = ?', [$id]);
+        } catch (Throwable) {
+            // Pre-migration column; share.php rejects resolved anyway.
+        }
+        admin_audit('sos.resolve', 'sos', $id);
     }
     header('Location: sos.php');
     exit;

@@ -21,6 +21,10 @@ $body = request_body();
 $name = sanitise_free_text(trim((string) ($body['name'] ?? '')), 100);
 $phone = trim((string) ($body['phone'] ?? ''));
 $relation = sanitise_free_text((string) ($body['relation'] ?? ''), 50);
+$email = trim((string) ($body['email'] ?? ''));
+if ($email !== '' && filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+    json_error('validation', 'Enter a valid contact email.', 422);
+}
 if ($name === '') {
     json_error('validation', 'Contact name is required.', 422);
 }
@@ -28,17 +32,25 @@ if (!preg_match('/^\+?[0-9][0-9\s\-()]{6,19}$/', $phone)) {
     json_error('validation', 'Enter a valid phone number.', 422);
 }
 
-$id = insert_row('emergency_contacts', [
+$data = [
     'user_id' => (int) $user['id'],
     'name' => $name,
     'phone' => $phone,
     'relation' => $relation,
-]);
+];
+// Optional SOS alert email; only stored once the column migration has
+// run, so an older DB never breaks contact creation.
+if ($email !== ''
+    && fetch_one("SHOW COLUMNS FROM emergency_contacts LIKE 'email'") !== null) {
+    $data['email'] = $email;
+}
+$id = insert_row('emergency_contacts', $data);
 $row = fetch_one('SELECT * FROM emergency_contacts WHERE id = ?', [$id]);
 json_success([
     'id' => (string) $row['id'],
     'name' => $row['name'],
     'phone' => $row['phone'],
     'relation' => $row['relation'],
+    'email' => $row['email'] ?? null,
     'created_at' => $row['created_at'],
 ], 201);

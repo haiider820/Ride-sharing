@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/includes/auth.php';
 require_once __DIR__ . '/includes/csrf.php';
+require_once __DIR__ . '/includes/audit.php';
 
 $admin = require_admin_session();
 
@@ -16,6 +17,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         update_row('users', $id, $action === 'approve'
             ? ['driver_status' => 'approved', 'is_driver_verified' => 1]
             : ['driver_status' => 'rejected', 'is_driver_verified' => 0]);
+        admin_audit('driver.' . $action, 'user', $id, (string) $user['email']);
     }
     header('Location: drivers.php?status=' . urlencode((string) ($_GET['status'] ?? 'pending')));
     exit;

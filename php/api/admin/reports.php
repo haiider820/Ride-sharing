@@ -7,8 +7,9 @@
 declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/lib/bootstrap.php';
+require_once dirname(__DIR__, 2) . '/admin/includes/audit.php';
 
-require_admin();
+$admin = require_admin();
 
 if ($_SERVER['REQUEST_METHOD'] === 'GET') {
     $status = (string) ($_GET['status'] ?? 'open');
@@ -34,5 +35,6 @@ if (!in_array($status, ['open', 'resolved', 'dismissed'], true)) {
 }
 $note = sanitise_free_text((string) ($body['admin_note'] ?? ''), 500);
 update_row('reports', $id, ['status' => $status, 'admin_note' => $note]);
+admin_audit('report.' . $status, 'report', $id, null, (int) $admin['id']);
 $report = fetch_one('SELECT * FROM reports WHERE id = ?', [$id]);
 json_success(report_out($report));

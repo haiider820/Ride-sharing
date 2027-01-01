@@ -21,7 +21,8 @@ if ($hail === null) {
 if ((int) $hail['rider_id'] !== (int) $user['id']) {
     json_error('forbidden', 'Not your request.', 403);
 }
-if ($hail['status'] !== 'searching') {
+if ($hail['status'] !== 'searching'
+    || strtotime((string) $hail['expires_at']) <= time()) {
     json_error('validation', 'This request is no longer searching.', 400);
 }
 
@@ -42,10 +43,25 @@ if ($bounds !== null && ($fare < $bounds['min'] || $fare > $bounds['max'])) {
         422
     );
 }
+if ($bounds === null && $fare > HAIL_MAX_FARE_NO_ROUTE) {
+    json_error(
+        'validation',
+        'Fare must be at most Rs ' . number_format(HAIL_MAX_FARE_NO_ROUTE, 0)
+        . ' without a route distance.',
+        422
+    );
+}
 
-q('UPDATE hail_requests SET offered_fare = ? WHERE id = ?', [$fare, $id]);
+$updated = q(
+    "UPDATE hail_requests SET offered_fare = ?
+     WHERE id = ? AND status = 'searching' AND expires_at > NOW()",
+    [$fare, $id]
+);
+if ($updated->rowCount() !== 1) {
+    json_error('validation', 'This request is no longer searching.', 400);
+}
 // Drivers nearby refresh; a realtime nudge makes it instant.
 publish_event('public', 'hail.changed', ['hail_id' => (int) $id]);
 
 $hail = fetch_one('SELECT * FROM hail_requests WHERE id = ?', [$id]);
-json_success(hail_out($hail, $user));
+json_success(hail_out(with_joined_user($hail, $user), $user));

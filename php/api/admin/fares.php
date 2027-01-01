@@ -7,8 +7,9 @@
 declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/lib/bootstrap.php';
+require_once dirname(__DIR__, 2) . '/admin/includes/audit.php';
 
-require_admin();
+$admin = require_admin();
 
 if ($_SERVER['REQUEST_METHOD'] === 'GET') {
     json_success(fare_rule_out(get_or_create_rule()));
@@ -47,5 +48,7 @@ if (isset($data['commission_percent']) && $data['commission_percent'] > 100) {
 }
 if ($data !== []) {
     update_row('fare_rules', (int) $rule['id'], $data);
+    fare_rule_cache_clear();
+    admin_audit('fares.update', 'fare_rule', $rule['id'], json_encode($data), (int) $admin['id']);
 }
 json_success(fare_rule_out(get_or_create_rule()));

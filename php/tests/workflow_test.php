@@ -224,7 +224,7 @@ check('companion history shows the joined ride', $code === 200 && count($joined)
 require_once dirname(__DIR__) . '/config.php';
 date_default_timezone_set('Asia/Karachi');
 $pdo = new PDO(
-    'mysql:host=' . DB_HOST . ';dbname=' . DB_NAME . ';charset=utf8mb4',
+    'mysql:host=' . DB_HOST . (defined('DB_PORT') ? ';port=' . (int) DB_PORT : '') . ';dbname=' . DB_NAME . ';charset=utf8mb4',
     DB_USER,
     DB_PASS,
     [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
@@ -244,7 +244,17 @@ if ($ids !== []) {
     $pdo->exec("DELETE FROM payments WHERE payer_id IN ($uid) OR payee_id IN ($uid)");
     $pdo->exec("DELETE FROM withdrawal_requests WHERE user_id IN ($uid)");
     $pdo->exec("DELETE FROM reviews WHERE from_user_id IN ($uid) OR to_user_id IN ($uid) OR ride_status_id IN ($rides)");
+    $pdo->exec("DELETE FROM sos_notifications WHERE sos_id IN (SELECT id FROM sos_events WHERE user_id IN ($uid))");
     $pdo->exec("DELETE FROM sos_events WHERE user_id IN ($uid)");
+    $pdo->exec("DELETE FROM wallet_ledger WHERE user_id IN ($uid)");
+    $pdo->exec("DELETE FROM auth_tokens WHERE user_id IN ($uid)");
+    $pdo->exec("DELETE FROM emergency_contacts WHERE user_id IN ($uid)");
+    $pdo->exec("DELETE FROM favorites WHERE user_id IN ($uid) OR favorite_user_id IN ($uid)");
+    $pdo->exec("DELETE FROM driver_presence WHERE user_id IN ($uid)");
+    $pdo->exec("DELETE FROM hail_bids WHERE driver_id IN ($uid) OR hail_id IN (SELECT id FROM hail_requests WHERE rider_id IN ($uid))");
+    $pdo->exec("DELETE FROM hail_requests WHERE rider_id IN ($uid)");
+    $pdo->exec("DELETE FROM files WHERE owner_id IN ($uid)");
+    $pdo->exec("DELETE FROM device_tokens WHERE user_id IN ($uid)");
     $pdo->exec("DELETE FROM refresh_tokens WHERE user_id IN ($uid)");
     $pdo->exec("DELETE FROM ride_statuses WHERE user_id IN ($uid)");
     $pdo->exec("DELETE FROM users WHERE id IN ($uid)");

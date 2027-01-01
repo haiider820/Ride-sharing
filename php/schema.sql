@@ -24,6 +24,10 @@ CREATE TABLE IF NOT EXISTS users (
   id_doc_url VARCHAR(500) NULL,
   licence_doc_url VARCHAR(500) NULL,
   wallet_balance DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+  wallet_held DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+  email_verified_at DATETIME NULL,
+  admin_totp_secret VARCHAR(64) NULL,
+  admin_totp_enabled TINYINT(1) NOT NULL DEFAULT 0,
   rating_sum INT UNSIGNED NOT NULL DEFAULT 0,
   rating_count INT UNSIGNED NOT NULL DEFAULT 0,
   trip_count INT UNSIGNED NOT NULL DEFAULT 0,
@@ -83,8 +87,13 @@ CREATE TABLE IF NOT EXISTS ride_requests (
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (ride_status_id) REFERENCES ride_statuses(id),
   FOREIGN KEY (requester_id) REFERENCES users(id),
+  pending_key VARCHAR(30) GENERATED ALWAYS AS
+    (IF(status = 'pending', CONCAT(ride_status_id, '-', requester_id), NULL)) STORED,
   INDEX idx_req_status (ride_status_id),
-  INDEX idx_req_requester (requester_id)
+  INDEX idx_req_requester (requester_id),
+  INDEX idx_req_requester_status (requester_id, status),
+  INDEX idx_req_ride_status (ride_status_id, status),
+  UNIQUE KEY uq_req_pending_pair (pending_key)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS chats (
@@ -108,7 +117,8 @@ CREATE TABLE IF NOT EXISTS chat_messages (
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (chat_id) REFERENCES chats(id),
   FOREIGN KEY (sender_id) REFERENCES users(id),
-  INDEX idx_chat_created (chat_id, created_at)
+  INDEX idx_chat_created (chat_id, created_at),
+  INDEX idx_chat_msg_id (chat_id, id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS reviews (
@@ -154,10 +164,15 @@ CREATE TABLE IF NOT EXISTS refresh_tokens (
   id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   user_id INT UNSIGNED NOT NULL,
   token_hash CHAR(64) NOT NULL,
+  family_id VARCHAR(36) NULL,
+  rotated_at DATETIME NULL,
+  replaced_by_id INT UNSIGNED NULL,
   expires_at DATETIME NOT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (user_id) REFERENCES users(id),
-  INDEX idx_token_hash (token_hash)
+  INDEX idx_token_hash (token_hash),
+  INDEX idx_refresh_family (family_id),
+  INDEX idx_refresh_expires (expires_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS device_tokens (
@@ -166,7 +181,9 @@ CREATE TABLE IF NOT EXISTS device_tokens (
   token VARCHAR(255) NOT NULL,
   platform ENUM('android','ios','web') NOT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  FOREIGN KEY (user_id) REFERENCES users(id)
+  FOREIGN KEY (user_id) REFERENCES users(id),
+  INDEX idx_device_token (token),
+  INDEX idx_device_user (user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS fare_rules (
@@ -196,13 +213,18 @@ CREATE TABLE IF NOT EXISTS payments (
   method ENUM('cash','wallet','card') NOT NULL,
   status ENUM('paid','pending','refunded') NOT NULL,
   reference VARCHAR(100) NULL,
+  idempotency_key VARCHAR(128) NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (ride_status_id) REFERENCES ride_statuses(id),
   FOREIGN KEY (payer_id) REFERENCES users(id),
   FOREIGN KEY (payee_id) REFERENCES users(id),
   INDEX idx_pay_payer (payer_id),
   INDEX idx_pay_payee (payee_id),
-  INDEX idx_pay_created (created_at)
+  INDEX idx_pay_created (created_at),
+  INDEX idx_pay_ride_payer_status (ride_status_id, payer_id, status),
+  INDEX idx_pay_payee_status_created (payee_id, status, created_at),
+  INDEX idx_pay_payer_status_created (payer_id, status, created_at),
+  UNIQUE KEY uq_payments_payer_idempotency (payer_id, idempotency_key)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS sos_events (
@@ -214,10 +236,12 @@ CREATE TABLE IF NOT EXISTS sos_events (
   last_lat DECIMAL(10,7) NULL,
   last_lng DECIMAL(10,7) NULL,
   status ENUM('active','acknowledged','resolved') NOT NULL DEFAULT 'active',
+  share_expires_at DATETIME NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (user_id) REFERENCES users(id),
   FOREIGN KEY (ride_status_id) REFERENCES ride_statuses(id),
-  INDEX idx_sos_status (status)
+  INDEX idx_sos_status (status),
+  INDEX idx_sos_ride_status (ride_status_id, status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS rate_limits (
@@ -239,7 +263,8 @@ CREATE TABLE IF NOT EXISTS files (
   size_bytes INT UNSIGNED NOT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (owner_id) REFERENCES users(id),
-  INDEX idx_files_owner (owner_id, kind)
+  INDEX idx_files_owner (owner_id, kind),
+  INDEX idx_files_owner_created (owner_id, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- Last known position per participant of a ride, for the in-app OSM map.
@@ -266,6 +291,7 @@ CREATE TABLE IF NOT EXISTS ride_location_points (
   lng DECIMAL(10,7) NOT NULL,
   recorded_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   INDEX idx_points_ride_user_time (ride_status_id, user_id, recorded_at),
+  INDEX idx_points_ride_id (ride_status_id, id),
   FOREIGN KEY (ride_status_id) REFERENCES ride_statuses(id) ON DELETE CASCADE,
   FOREIGN KEY (user_id) REFERENCES users(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -278,6 +304,7 @@ CREATE TABLE IF NOT EXISTS withdrawal_requests (
   user_id INT UNSIGNED NOT NULL,
   amount DECIMAL(10,2) NOT NULL,
   status ENUM('pending','approved','rejected') NOT NULL DEFAULT 'pending',
+  hold_applied TINYINT(1) NOT NULL DEFAULT 0,
   note VARCHAR(300) NULL,
   admin_id INT UNSIGNED NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -323,7 +350,8 @@ CREATE TABLE IF NOT EXISTS driver_presence (
   seats_available TINYINT UNSIGNED NOT NULL DEFAULT 1,
   is_online TINYINT(1) NOT NULL DEFAULT 1,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  INDEX idx_presence_online_geo (is_online, lat, lng)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- A rider asking for a ride now (the inDrive-style demand side). Drivers
@@ -349,7 +377,9 @@ CREATE TABLE IF NOT EXISTS hail_requests (
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   expires_at DATETIME NOT NULL,
   FOREIGN KEY (rider_id) REFERENCES users(id) ON DELETE CASCADE,
-  INDEX idx_hail_status (status, expires_at)
+  INDEX idx_hail_status (status, expires_at),
+  INDEX idx_hail_geo (status, origin_lat, origin_lng),
+  INDEX idx_hail_rider_status (rider_id, status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- One live bid per driver per request: a driver can improve their fare.
@@ -362,6 +392,7 @@ CREATE TABLE IF NOT EXISTS hail_bids (
   status ENUM('offered','accepted','declined','withdrawn') NOT NULL DEFAULT 'offered',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE KEY uq_hail_bid (hail_id, driver_id),
+  INDEX idx_hail_bids_driver (driver_id, status),
   FOREIGN KEY (hail_id) REFERENCES hail_requests(id) ON DELETE CASCADE,
   FOREIGN KEY (driver_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -374,8 +405,66 @@ CREATE TABLE IF NOT EXISTS emergency_contacts (
   user_id INT UNSIGNED NOT NULL,
   name VARCHAR(100) NOT NULL,
   phone VARCHAR(30) NOT NULL,
+  email VARCHAR(190) NULL,
   relation VARCHAR(50) NOT NULL DEFAULT '',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
   INDEX idx_ec_user (user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Append-only wallet ledger: every balance movement with balance-after,
+-- so any balance can be explained. Amounts are integer paisa.
+CREATE TABLE IF NOT EXISTS wallet_ledger (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id INT UNSIGNED NOT NULL,
+  type VARCHAR(40) NOT NULL,
+  amount_paisa BIGINT NOT NULL,
+  balance_after_paisa BIGINT NOT NULL,
+  ref_type VARCHAR(40) NULL,
+  ref_id BIGINT UNSIGNED NULL,
+  actor_id INT UNSIGNED NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (user_id) REFERENCES users(id),
+  INDEX idx_ledger_user_created (user_id, created_at),
+  INDEX idx_ledger_ref (ref_type, ref_id),
+  INDEX idx_ledger_type_created (type, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Single-use hashed tokens: password reset + email verification.
+CREATE TABLE IF NOT EXISTS auth_tokens (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id INT UNSIGNED NOT NULL,
+  purpose ENUM('password_reset', 'email_verify') NOT NULL,
+  token_hash CHAR(64) NOT NULL UNIQUE,
+  expires_at DATETIME NOT NULL,
+  used_at DATETIME NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  INDEX idx_auth_tokens_user (user_id, purpose)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Per-channel SOS alert log (sent / skipped / failed).
+CREATE TABLE IF NOT EXISTS sos_notifications (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  sos_id INT UNSIGNED NOT NULL,
+  channel ENUM('ws', 'email', 'fcm', 'sms') NOT NULL,
+  recipient VARCHAR(190) NULL,
+  status ENUM('sent', 'skipped', 'failed') NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (sos_id) REFERENCES sos_events(id) ON DELETE CASCADE,
+  INDEX idx_sos_notif_sos (sos_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Admin audit trail (web console + admin API + login events).
+CREATE TABLE IF NOT EXISTS admin_audit_log (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  admin_id INT UNSIGNED NULL,
+  action VARCHAR(80) NOT NULL,
+  target_type VARCHAR(40) NULL,
+  target_id VARCHAR(40) NULL,
+  details VARCHAR(500) NULL,
+  ip VARCHAR(45) NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_audit_admin (admin_id, created_at),
+  INDEX idx_audit_action (action, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

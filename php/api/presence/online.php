@@ -28,4 +28,4 @@ q(
     [(int) $user['id'], $lat, $lng, $vehicle, $seats]
 );
 $row = fetch_one('SELECT * FROM driver_presence WHERE user_id = ?', [(int) $user['id']]);
-json_success(presence_out($row, $user));
+json_success(presence_out(with_joined_user($row, $user), $user));

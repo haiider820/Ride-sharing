@@ -33,13 +33,26 @@ try {
         $pdo->rollBack();
         json_error('forbidden', 'Not your request.', 403);
     }
-    if ($hail['status'] !== 'searching' || $bid['status'] !== 'offered') {
+    if ($hail['status'] !== 'searching' || $bid['status'] !== 'offered'
+        || strtotime((string) $hail['expires_at']) <= time()) {
         $pdo->rollBack();
         json_error('closed', 'This request was already answered.', 400);
     }
 
     $driverId = (int) $bid['driver_id'];
     $riderId = (int) $hail['rider_id'];
+    if (blocked_pair_exists($driverId, $riderId)) {
+        $pdo->rollBack();
+        json_error('forbidden', 'This match is no longer available.', 403);
+    }
+    // Lock both user rows in id order before the one-ride-at-a-time
+    // recheck: two riders accepting the same driver (or one rider
+    // accepting two drivers) now serialise here, and the loser rechecks
+    // against the winner's committed ride instead of double-booking.
+    fetch_all(
+        'SELECT id FROM users WHERE id IN (?, ?) ORDER BY id FOR UPDATE',
+        [$driverId, $riderId]
+    );
     if (active_participation($driverId) !== null
         || active_participation($riderId) !== null) {
         $pdo->rollBack();
@@ -103,12 +116,22 @@ try {
         'user_a_id' => $driverId,
         'user_b_id' => $riderId,
     ]);
-    q(
+    // Conditional flips as the final claim: if either row moved under us
+    // the whole transaction (ride, request, chat) rolls back.
+    $claimed = q(
         "UPDATE hail_requests SET status = 'matched', driver_id = ?,
-           accepted_fare = ?, ride_status_id = ? WHERE id = ?",
+           accepted_fare = ?, ride_status_id = ?
+         WHERE id = ? AND status = 'searching' AND expires_at > NOW()",
         [$driverId, $acceptedFare, $rideId, $hailId]
     );
-    q("UPDATE hail_bids SET status = 'accepted' WHERE id = ?", [$bidId]);
+    $bidClaimed = q(
+        "UPDATE hail_bids SET status = 'accepted' WHERE id = ? AND status = 'offered'",
+        [$bidId]
+    );
+    if ($claimed->rowCount() !== 1 || $bidClaimed->rowCount() !== 1) {
+        $pdo->rollBack();
+        json_error('closed', 'This request was already answered.', 400);
+    }
     q(
         "UPDATE hail_bids SET status = 'declined' WHERE hail_id = ? AND id <> ? AND status = 'offered'",
         [$hailId, $bidId]

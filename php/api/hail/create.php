@@ -9,7 +9,8 @@ require_method('POST');
 $user = require_auth();
 require_complete_profile($user);
 rate_limit('hail_create:' . $user['id'], 10, 3600);
-expire_due_hails();
+// No global expiry sweep here: nearby/mine filter by expires_at and
+// jobs/expire.php flips stored status.
 
 $body = request_body();
 $origin = sanitise_free_text((string) ($body['origin_text'] ?? ''), 150);
@@ -62,6 +63,14 @@ if ($fare !== null && $fare !== '') {
             422
         );
     }
+    if ($bounds === null && $fare > HAIL_MAX_FARE_NO_ROUTE) {
+        json_error(
+            'validation',
+            'Fare must be at most Rs ' . number_format(HAIL_MAX_FARE_NO_ROUTE, 0)
+            . ' without a route distance.',
+            422
+        );
+    }
 } else {
     $fare = null;
 }
@@ -96,4 +105,4 @@ $id = insert_row(
 publish_event('public', 'hail.changed', ['hail_id' => $id]);
 
 $hail = fetch_one('SELECT * FROM hail_requests WHERE id = ?', [$id]);
-json_success(hail_out($hail, $user), 201);
+json_success(hail_out(with_joined_user($hail, $user), $user), 201);

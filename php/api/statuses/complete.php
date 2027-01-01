@@ -18,9 +18,12 @@ if ((int) $ride['user_id'] !== (int) $user['id']) {
 if (!in_array($ride['status'], ['matched', 'full'], true)) {
     json_error('validation', 'Only a matched ride can be completed.', 400);
 }
-// A ride never closes with an unpaid companion. The amount comes from the
-// companion's own payment, never from the driver. Package senders settle
-// their delivery separately, so only companion requests are checked.
+// A ride never closes with an unpaid companion. Only a settled ('paid')
+// payment counts: cash record and wallet transfer settle, a pending card
+// intent does not - no gateway is connected, so no money moved. The
+// companion can still settle by cash/wallet after a card tap (the
+// pending intent does not block it). Package senders settle their
+// delivery separately, so only companion requests are checked.
 $unpaid = fetch_all(
     "SELECT u.name FROM ride_requests r
      JOIN users u ON u.id = r.requester_id
@@ -30,7 +33,7 @@ $unpaid = fetch_all(
          SELECT 1 FROM payments p
          WHERE p.ride_status_id = r.ride_status_id
            AND p.payer_id = r.requester_id
-           AND p.status IN ('paid', 'pending')
+           AND p.status = 'paid'
        )",
     [$id]
 );
@@ -38,7 +41,7 @@ if ($unpaid !== []) {
     $names = implode(', ', array_column($unpaid, 'name'));
     json_error(
         'payment_pending',
-        "Payment is not done yet ($names). The companion pays from their app, then you can complete the ride.",
+        "Payment is not settled yet ($names). The companion pays cash or wallet from their app, then you can complete the ride.",
         400
     );
 }

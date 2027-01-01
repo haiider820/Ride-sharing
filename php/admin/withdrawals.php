@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/includes/auth.php';
 require_once __DIR__ . '/includes/csrf.php';
+require_once __DIR__ . '/includes/audit.php';
 
 $admin = require_admin_session();
 
@@ -60,6 +61,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             [$note, (int) $admin['id'], $id]
                         );
                         $pdo->commit();
+                    admin_audit('withdrawal.reject', 'withdrawal', $id,
+                        'amount ' . $request['amount']);
+                        admin_audit('withdrawal.approve', 'withdrawal', $id,
+                            'amount ' . $request['amount']);
                     }
                 } else {
                     q(

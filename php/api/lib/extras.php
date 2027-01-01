@@ -26,7 +26,10 @@ function payment_out(array $p): array
 function wallet_out(array $user, array $payments, float $commissionDue = 0): array
 {
     return [
+        // Spendable balance; money held for a pending withdrawal has
+        // already left it and is reported separately as 'held'.
         'balance' => round((float) $user['wallet_balance'], 2),
+        'held' => round((float) ($user['wallet_held'] ?? 0), 2),
         'currency' => CURRENCY,
         // 15% of every fare received is owed to the platform.
         'commission_due' => round($commissionDue, 2),
@@ -68,37 +71,33 @@ function fare_rule_out(array $rule): array
     ];
 }
 
-/** Net earnings for a driver (payee) from settled payments. */
+/**
+ * Net earnings for a driver (payee) from settled payments.
+ * One SQL aggregate - never load the payment history into PHP.
+ */
 function payment_stats(int $payeeId): array
 {
-    $rows = fetch_all(
-        "SELECT * FROM payments WHERE payee_id = ? AND status = 'paid'",
-        [$payeeId]
-    );
     $dayStart = date('Y-m-d 00:00:00');
     $weekStart = date('Y-m-d 00:00:00', strtotime('monday this week'));
-    $today = 0.0;
-    $week = 0.0;
-    $total = 0.0;
-    $commission = 0.0;
-    foreach ($rows as $p) {
-        $net = (float) $p['amount'] - (float) $p['commission'];
-        $created = (string) $p['created_at'];
-        $total += $net;
-        $commission += (float) $p['commission'];
-        if ($created >= $dayStart) {
-            $today += $net;
-        }
-        if ($created >= $weekStart) {
-            $week += $net;
-        }
-    }
+    $row = fetch_one(
+        "SELECT
+           COALESCE(SUM(CASE WHEN created_at >= ?
+                             THEN amount - commission END), 0) AS today,
+           COALESCE(SUM(CASE WHEN created_at >= ?
+                             THEN amount - commission END), 0) AS week,
+           COALESCE(SUM(amount - commission), 0) AS total,
+           COALESCE(SUM(commission), 0) AS commission,
+           COUNT(*) AS trips
+         FROM payments
+         WHERE payee_id = ? AND status = 'paid'",
+        [$dayStart, $weekStart, $payeeId]
+    );
     return [
-        'today' => $today,
-        'week' => $week,
-        'total' => $total,
-        'trips' => count($rows),
-        'commission' => $commission,
+        'today' => (float) $row['today'],
+        'week' => (float) $row['week'],
+        'total' => (float) $row['total'],
+        'trips' => (int) $row['trips'],
+        'commission' => (float) $row['commission'],
     ];
 }
 

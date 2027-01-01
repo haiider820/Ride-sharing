@@ -18,6 +18,11 @@ const PRESENCE_FRESH_MINUTES = 5;
 const HAIL_FARE_LOW = 0.7;
 const HAIL_FARE_HIGH = 1.5;
 
+// When a hail has no route coordinates there is no distance band to check
+// against. Offers/bids are still capped far below the old Rs 1,000,000
+// ceiling: Rs 50,000 covers any plausible intercity fare in Pakistan.
+const HAIL_MAX_FARE_NO_ROUTE = 50000.0;
+
 /** Only approved/verified drivers can go online or bid. */
 function require_verified_driver(array $user): void
 {
@@ -75,6 +80,40 @@ function hail_fare_bounds(?float $distanceKm, string $vehicleType = 'car'): ?arr
     return ['min' => $min, 'max' => $max, 'estimate' => $estimate];
 }
 
+/**
+ * Bounding box around a point, as [latMin, latMax, lngMin, lngMax].
+ * A lat/lng BETWEEN prefilter on an indexed column pair narrows the
+ * scan to the neighbourhood; the exact haversine check then runs only
+ * on those rows. Divisors are deliberately conservative (box slightly
+ * larger than the circle) so no in-radius row is ever excluded.
+ *
+ * @return array{0:float,1:float,2:float,3:float}
+ */
+function geo_bbox(float $lat, float $lng, float $radiusKm): array
+{
+    $latDelta = $radiusKm / 110.0;
+    $lngDelta = $radiusKm / (111.32 * max(0.2, cos(deg2rad($lat))));
+    return [
+        $lat - $latDelta,
+        $lat + $latDelta,
+        $lng - $lngDelta,
+        $lng + $lngDelta,
+    ];
+}
+
+/**
+ * SQL haversine distance (km) from a bound point to a row's coordinates.
+ * Column names are code constants at every call site, never input.
+ * Bind order for the three placeholders: point lat, point lat, point lng.
+ */
+function haversine_sql(string $latColumn, string $lngColumn): string
+{
+    return "(6371 * 2 * ASIN(LEAST(1, SQRT("
+        . "POWER(SIN(RADIANS($latColumn - ?) / 2), 2)"
+        . " + COS(RADIANS(?)) * COS(RADIANS($latColumn))"
+        . " * POWER(SIN(RADIANS($lngColumn - ?) / 2), 2)))))";
+}
+
 function expire_due_hails(): void
 {
     q("UPDATE hail_requests SET status = 'expired'
@@ -90,7 +129,10 @@ function presence_is_live(array $row): bool
 
 function presence_out(array $row, ?array $viewer = null): array
 {
-    $user = fetch_one('SELECT * FROM users WHERE id = ?', [(int) $row['user_id']]);
+    // List endpoints JOIN the driver in as pu_ columns; only fetch when
+    // the caller handed us a bare presence row.
+    $user = joined_user($row)
+        ?? fetch_one('SELECT * FROM users WHERE id = ?', [(int) $row['user_id']]);
     return [
         'driver' => $user !== null ? public_user($user, $viewer) : null,
         'lat' => (float) $row['lat'],
@@ -104,7 +146,8 @@ function presence_out(array $row, ?array $viewer = null): array
 
 function bid_out(array $bid, ?array $viewer = null): array
 {
-    $driver = fetch_one('SELECT * FROM users WHERE id = ?', [(int) $bid['driver_id']]);
+    $driver = joined_user($bid)
+        ?? fetch_one('SELECT * FROM users WHERE id = ?', [(int) $bid['driver_id']]);
     return [
         'id' => (string) $bid['id'],
         'hail_id' => (string) $bid['hail_id'],
@@ -119,17 +162,37 @@ function bid_out(array $bid, ?array $viewer = null): array
 /**
  * JSON shape of a hail request. Bids are included for the rider (all of
  * them) and for a driver (only their own).
+ *
+ * $distance is the ROUTE distance (pickup to dropoff) driving distance_km
+ * and the fare band; it is computed from the hail coordinates when not
+ * given. $driverDistanceKm (driver to pickup, nearby list only) is
+ * reported separately as driver_distance_km and never feeds the band.
+ * $preloadedBids lets a list endpoint batch-load every viewer's own bid
+ * in one query instead of one bids query per hail.
+ *
+ * @param array<int,array>|null $preloadedBids
  */
-function hail_out(array $hail, ?array $viewer = null, ?float $distance = null): array
-{
-    $rider = fetch_one('SELECT * FROM users WHERE id = ?', [(int) $hail['rider_id']]);
+function hail_out(
+    array $hail,
+    ?array $viewer = null,
+    ?float $distance = null,
+    ?array $preloadedBids = null,
+    ?float $driverDistanceKm = null
+): array {
+    $rider = joined_user($hail)
+        ?? fetch_one('SELECT * FROM users WHERE id = ?', [(int) $hail['rider_id']]);
     $viewerId = $viewer !== null ? (int) $viewer['id'] : 0;
     $isRider = $viewerId === (int) $hail['rider_id'];
 
-    $bids = fetch_all(
+    $bids = $preloadedBids ?? fetch_all(
         $isRider
-            ? 'SELECT * FROM hail_bids WHERE hail_id = ? ORDER BY (fare IS NULL), fare ASC, created_at ASC'
-            : 'SELECT * FROM hail_bids WHERE hail_id = ? AND driver_id = ?',
+            ? 'SELECT b.*, ' . joined_user_select('u') . '
+               FROM hail_bids b JOIN users u ON u.id = b.driver_id
+               WHERE b.hail_id = ?
+               ORDER BY (b.fare IS NULL), b.fare ASC, b.created_at ASC'
+            : 'SELECT b.*, ' . joined_user_select('u') . '
+               FROM hail_bids b JOIN users u ON u.id = b.driver_id
+               WHERE b.hail_id = ? AND b.driver_id = ?',
         $isRider ? [(int) $hail['id']] : [(int) $hail['id'], $viewerId]
     );
 
@@ -141,13 +204,21 @@ function hail_out(array $hail, ?array $viewer = null, ?float $distance = null): 
         'seats' => (int) $hail['seats'],
         'offered_fare' => $hail['offered_fare'] !== null ? (float) $hail['offered_fare'] : null,
         'trip_type' => $hail['trip_type'],
-        'status' => $hail['status'],
+        // Past-TTL searches read as expired before the job sweeps them,
+        // so read paths need no expiry UPDATE.
+        'status' => $hail['status'] === 'searching'
+            && strtotime((string) $hail['expires_at']) <= time()
+            ? 'expired'
+            : $hail['status'],
         'created_at' => $hail['created_at'],
         'expires_at' => $hail['expires_at'],
         'bids' => array_map(fn (array $b): array => bid_out($b, $viewer), $bids),
     ];
-    // Distance and the allowed fare band are public: both sides need them
-    // to negotiate inside the same limits.
+    if ($driverDistanceKm !== null) {
+        $out['driver_distance_km'] = round($driverDistanceKm, 2);
+    }
+    // Route distance and the allowed fare band are public: both sides
+    // need them to negotiate inside the same limits.
     $distance ??= hail_distance($hail);
     if ($distance !== null) {
         $out['distance_km'] = $distance;

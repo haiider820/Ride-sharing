@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/includes/auth.php';
 require_once __DIR__ . '/includes/csrf.php';
+require_once __DIR__ . '/includes/audit.php';
 require_once dirname(__DIR__) . '/api/lib/pricing.php';
 
 $admin = require_admin_session();
@@ -32,6 +33,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $data['commission_percent'] = 100.0;
     }
     update_row('fare_rules', (int) $rule['id'], $data);
+    fare_rule_cache_clear();
+    admin_audit('fares.update', 'fare_rule', $rule['id'], json_encode($data));
     header('Location: fares.php?saved=1');
     exit;
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/includes/auth.php';
 require_once __DIR__ . '/includes/csrf.php';
+require_once __DIR__ . '/includes/audit.php';
 
 $admin = require_admin_session();
 
@@ -13,6 +14,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $ride = fetch_one('SELECT * FROM ride_statuses WHERE id = ?', [$id]);
     if ($ride !== null) {
         q("UPDATE ride_statuses SET status = 'cancelled' WHERE id = ?", [$id]);
+        admin_audit('ride.cancel', 'ride', $id);
     }
     header('Location: rides.php?status=' . urlencode((string) ($_GET['status'] ?? 'active')) . '&msg=cancelled');
     exit;

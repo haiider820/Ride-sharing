@@ -17,7 +17,7 @@ require_once $root . '/config.php';
 date_default_timezone_set('Asia/Karachi');
 
 $pdo = new PDO(
-    'mysql:host=' . DB_HOST . ';dbname=' . DB_NAME . ';charset=utf8mb4',
+    'mysql:host=' . DB_HOST . (defined('DB_PORT') ? ';port=' . (int) DB_PORT : '') . ';dbname=' . DB_NAME . ';charset=utf8mb4',
     DB_USER,
     DB_PASS,
     [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
@@ -45,6 +45,9 @@ function req(string $method, string $path, ?array $body = null, ?string $token =
     $headers = ['Content-Type: application/json'];
     if ($token !== null) {
         $headers[] = 'Authorization: Bearer ' . $token;
+    }
+    if (str_contains($path, '/jobs/') && defined('JOBS_SECRET')) {
+        $headers[] = 'X-Jobs-Secret: ' . JOBS_SECRET;
     }
     curl_setopt_array($ch, [
         CURLOPT_RETURNTRANSFER => true,
@@ -125,7 +128,15 @@ function cleanup(PDO $pdo): void
     $pdo->exec("DELETE FROM blocks WHERE blocker_id IN ($in) OR blocked_id IN ($in)");
     $pdo->exec("DELETE FROM refresh_tokens WHERE user_id IN ($in)");
     $pdo->exec("DELETE FROM device_tokens WHERE user_id IN ($in)");
+    $pdo->exec("DELETE FROM sos_notifications WHERE sos_id IN (SELECT id FROM sos_events WHERE user_id IN ($in))");
     $pdo->exec("DELETE FROM sos_events WHERE user_id IN ($in)");
+    $pdo->exec("DELETE FROM wallet_ledger WHERE user_id IN ($in)");
+    $pdo->exec("DELETE FROM auth_tokens WHERE user_id IN ($in)");
+    $pdo->exec("DELETE FROM emergency_contacts WHERE user_id IN ($in)");
+    $pdo->exec("DELETE FROM favorites WHERE user_id IN ($in) OR favorite_user_id IN ($in)");
+    $pdo->exec("DELETE FROM driver_presence WHERE user_id IN ($in)");
+    $pdo->exec("DELETE FROM hail_bids WHERE driver_id IN ($in) OR hail_id IN (SELECT id FROM hail_requests WHERE rider_id IN ($in))");
+    $pdo->exec("DELETE FROM hail_requests WHERE rider_id IN ($in)");
     $pdo->exec("DELETE FROM payments WHERE payer_id IN ($in) OR payee_id IN ($in)");
     $pdo->exec("DELETE FROM withdrawal_requests WHERE user_id IN ($in)");
     $pdo->exec("DELETE FROM ride_statuses WHERE user_id IN ($in)");
@@ -741,12 +752,14 @@ check('wallet starts empty', $code === 200 && ($j['data']['balance'] ?? -1) == 0
 [$code] = req('POST', '/wallet/withdraw.php', ['amount' => 100], $tRider);
 check('withdraw from empty wallet -> 400', $code === 400);
 $pdo->exec('UPDATE users SET wallet_balance = 5000 WHERE id = ' . (int) $rider['id']);
-// A withdrawal is a request: no money moves until an admin approves it.
+// A withdrawal request holds the funds immediately (balance drops,
+// held rises) so parallel requests cannot overdraw; approval settles
+// the hold, rejection releases it back.
 [$code, $j] = req('POST', '/wallet/withdraw.php', ['amount' => 1000], $tRider);
 $withdrawalId = $j['data']['id'] ?? 0;
 check('withdraw files a pending request -> 201', $code === 201 && ($j['data']['status'] ?? '') === 'pending' && $withdrawalId > 0, (string) $code);
 [$code, $j] = req('GET', '/wallet/balance.php', null, $tRider);
-check('balance is untouched while pending', ($j['data']['balance'] ?? 0) == 5000.0, 'balance=' . var_export($j['data']['balance'] ?? null, true));
+check('withdrawal hold moves 1000 out of spendable balance', ($j['data']['balance'] ?? 0) == 4000.0, 'balance=' . var_export($j['data']['balance'] ?? null, true));
 [$code] = req('POST', '/wallet/withdraw.php', ['amount' => 4500], $tRider);
 check('pending requests count against the balance -> 400', $code === 400, (string) $code);
 [$code, $j] = req('GET', '/wallet/withdrawals.php', null, $tRider);
@@ -757,32 +770,39 @@ check('non-admin cannot approve a withdrawal -> 403', $code === 403, (string) $c
     'ride_status_id' => $s1['id'], 'amount' => 1000, 'method' => 'wallet',
 ], $tRider);
 check('wallet payment -> 201 paid', $code === 201 && ($j['data']['status'] ?? '') === 'paid', 'code=' . $code);
-check('commission is 15%', ($j['data']['commission'] ?? 0) == 150.0);
+check('amount is server-derived from the 800 offer, client 1000 ignored', ($j['data']['amount'] ?? 0) == 800.0, 'amount=' . var_export($j['data']['amount'] ?? null, true));
+check('commission is 15% of server fare', ($j['data']['commission'] ?? 0) == 120.0);
 [$code] = req('POST', '/payments/create.php', [
     'ride_status_id' => $s1['id'], 'amount' => 1000, 'method' => 'wallet',
 ], $tRider);
 check('second payment on the same ride -> 409', $code === 409, 'code=' . $code);
 [$code, $j] = req('GET', '/wallet/balance.php', null, $tRider);
-check('payer balance 4000 before approval', ($j['data']['balance'] ?? 0) == 4000.0, 'balance=' . var_export($j['data']['balance'] ?? null, true));
+check('payer balance 3200 (5000 - 1000 hold - 800 fare)', ($j['data']['balance'] ?? 0) == 3200.0, 'balance=' . var_export($j['data']['balance'] ?? null, true));
 [$code, $j] = req('GET', '/wallet/balance.php', null, $tPoster);
-check('payee gained the full fare (1000)', ($j['data']['balance'] ?? 0) == 1000.0, 'balance=' . var_export($j['data']['balance'] ?? null, true));
-check('driver owes 150 commission', ($j['data']['commission_due'] ?? 0) == 150.0, 'due=' . var_export($j['data']['commission_due'] ?? null, true));
+check('payee gained fare minus commission (680)', ($j['data']['balance'] ?? 0) == 680.0, 'balance=' . var_export($j['data']['balance'] ?? null, true));
+check('wallet fare owes no extra commission', ($j['data']['commission_due'] ?? -1) == 0.0, 'due=' . var_export($j['data']['commission_due'] ?? null, true));
 [$code] = req('POST', '/payments/create.php', ['ride_status_id' => $s1['id'], 'amount' => 100, 'method' => 'cash'], $tOutsider);
 check('payment on a ride you were not on -> 403', $code === 403);
-[$code] = req('POST', '/payments/create.php', ['amount' => 999999, 'method' => 'wallet'], $tRider);
-check('insufficient wallet -> 400', $code === 400);
-[$code, $j] = req('POST', '/payments/create.php', ['amount' => 200, 'method' => 'card'], $tRider);
-check('card payment recorded as pending', $code === 201 && ($j['data']['status'] ?? '') === 'pending');
+[$code] = req('POST', '/payments/create.php', ['amount' => 999999, 'method' => 'cash'], $tRider);
+check('payment without a ride -> 422 (no minting)', $code === 422, (string) $code);
+[$code] = req('POST', '/payments/create.php', ['ride_status_id' => $s1['id'], 'amount' => 200, 'method' => 'card'], $tOutsider);
+check('card payment by non-companion -> 403', $code === 403, (string) $code);
 [$code, $j] = req('GET', '/payments/mine.php', null, $tRider);
-check('payment history', $code === 200 && count($j['data']) >= 2);
+check('payment history', $code === 200 && count($j['data']) >= 1);
 
 // --- Driver --------------------------------------------------------------
+[$code] = req('POST', '/driver/apply.php', ['vehicle_type' => 'car', 'vehicle_model' => 'Toyota Corolla', 'license_number' => 'LHR-123'], $tRider);
+check('driver apply without documents -> 422', $code === 422, (string) $code);
+$docPng = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==');
+file_put_contents('/tmp/co_ride_doc.png', $docPng);
+upload('/photos/upload.php', '/tmp/co_ride_doc.png', ['kind' => 'driver_id'], $tRider);
+upload('/photos/upload.php', '/tmp/co_ride_doc.png', ['kind' => 'driver_licence'], $tRider);
 [$code, $j] = req('POST', '/driver/apply.php', ['vehicle_type' => 'car', 'vehicle_model' => 'Toyota Corolla', 'license_number' => 'LHR-123'], $tRider);
 check('driver apply -> pending', $code === 200 && ($j['data']['driver_status'] ?? '') === 'pending');
 [$code, $j] = req('GET', '/driver/me.php', null, $tRider);
 check('driver me shows pending', $code === 200 && ($j['data']['driver_status'] ?? '') === 'pending');
 [$code, $j] = req('GET', '/driver/earnings.php', null, $tPoster);
-check('earnings total 850 from one trip', $code === 200 && ($j['data']['total'] ?? 0) == 850.0 && ($j['data']['trips_completed'] ?? 0) === 1);
+check('earnings total 680 from one trip', $code === 200 && ($j['data']['total'] ?? 0) == 680.0 && ($j['data']['trips_completed'] ?? 0) === 1);
 
 // The driver can never declare what a companion paid (that would let them
 // shrink the commission): the amount comes from the companion's own app.
@@ -993,7 +1013,7 @@ $pdo->exec("UPDATE users SET role = 'admin' WHERE id = " . (int) $poster['id']);
 [$code, $j] = req('POST', '/admin/withdrawals.php', ['id' => $withdrawalId, 'action' => 'approve'], $tPoster);
 check('admin approves the withdrawal', $code === 200 && ($j['data']['status'] ?? '') === 'approved', (string) $code);
 [$code, $j] = req('GET', '/wallet/balance.php', null, $tRider);
-check('approval debits the wallet -> 3000', ($j['data']['balance'] ?? 0) == 3000.0, 'balance=' . var_export($j['data']['balance'] ?? null, true));
+check('approval settles the hold, spendable stays 3200', ($j['data']['balance'] ?? 0) == 3200.0, 'balance=' . var_export($j['data']['balance'] ?? null, true));
 [$code] = req('POST', '/admin/withdrawals.php', ['id' => $withdrawalId, 'action' => 'approve'], $tPoster);
 check('cannot decide the same request twice -> 409', $code === 409, (string) $code);
 
@@ -1002,7 +1022,7 @@ $rejectedId = $j['data']['id'] ?? 0;
 [$code, $j] = req('POST', '/admin/withdrawals.php', ['id' => $rejectedId, 'action' => 'reject', 'note' => 'Verify bank details'], $tPoster);
 check('admin rejects a withdrawal', $code === 200 && ($j['data']['status'] ?? '') === 'rejected' && ($j['data']['note'] ?? '') === 'Verify bank details');
 [$code, $j] = req('GET', '/wallet/balance.php', null, $tRider);
-check('rejection leaves the balance alone', ($j['data']['balance'] ?? 0) == 3000.0);
+check('rejection releases the 200 hold back to 3200', ($j['data']['balance'] ?? 0) == 3200.0, 'balance=' . var_export($j['data']['balance'] ?? null, true));
 
 // --- Photo uploads -------------------------------------------------------
 $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==');

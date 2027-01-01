@@ -23,6 +23,26 @@ $type = (string) ($body['request_type'] ?? 'companion');
 if (!in_array($type, ['companion', 'package'], true)) {
     json_error('validation', 'Invalid request type.', 422);
 }
+// Gender preference is a safety promise, enforced here on the server,
+// not just shown in the app: a womenOnly ride takes female companions,
+// a menOnly ride male ones. A requester with no/other gender on record
+// cannot join a restricted ride (set gender in the profile first).
+// Package requests are exempt: a parcel has no gender and its sender
+// does not travel, so the poster's preference is about who sits in the
+// car, not who hands over a box.
+if ($type === 'companion') {
+    $preference = (string) ($status['gender_preference'] ?? 'any');
+    $required = ['womenOnly' => 'female', 'menOnly' => 'male'][$preference] ?? null;
+    if ($required !== null && ($user['gender'] ?? null) !== $required) {
+        json_error(
+            'gender_preference',
+            $preference === 'womenOnly'
+                ? 'This ride is for women only.'
+                : 'This ride is for men only.',
+            403
+        );
+    }
+}
 // A package goes in the boot, so it does not need a free passenger seat;
 // only a companion does.
 $openStates = $type === 'package' ? ['active', 'matched', 'full'] : ['active', 'matched'];

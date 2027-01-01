@@ -117,21 +117,26 @@ function require_complete_profile(array $user): void
 }
 
 /**
- * JSON shape of a user. Email is only visible to the owner (or an admin
- * view); nothing else exposes account details to other users.
+ * JSON shape of a user. Private fields - email, gender, wallet balance,
+ * licence/documents - are only visible to the owner (self view: auth/me,
+ * login, profile) or an admin view. Everyone else (feed posters,
+ * requesters, bidders, reviewers, users/get) gets the same keys with
+ * null/0 values, so existing app parsing never breaks: Dart reads
+ * gender as String? and wallet_balance as num? ?? 0.
  */
 function public_user(array $u, ?array $viewer = null, bool $adminView = false): array{
     $isSelf = $viewer !== null && (int) $viewer['id'] === (int) $u['id'];
+    $isPrivate = $isSelf || $adminView;
     $count = (int) $u['rating_count'];
     return [
         'id' => (string) $u['id'],
         'name' => $u['name'],
         'photo_url' => $u['photo_url'],
         'phone' => null,
-        'email' => ($isSelf || $adminView) ? $u['email'] : null,
+        'email' => $isPrivate ? $u['email'] : null,
         'city' => $u['city'],
         'bio' => $u['bio'],
-        'gender' => $u['gender'] ?? null,
+        'gender' => $isPrivate ? ($u['gender'] ?? null) : null,
         'is_verified' => (bool) (int) $u['is_verified'],
         'is_profile_complete' => profile_complete($u),
         'rating' => $count > 0 ? round((int) $u['rating_sum'] / $count, 2) : 0.0,
@@ -147,10 +152,16 @@ function public_user(array $u, ?array $viewer = null, bool $adminView = false): 
         'vehicle_type' => $u['vehicle_type'] ?? 'car',
         'vehicle_model' => $u['vehicle_model'],
         // Documents are private: only the owner and an admin view get them.
-        'license_number' => ($isSelf || $adminView) ? ($u['licence_number'] ?? null) : null,
-        'id_document_url' => ($isSelf || $adminView) ? ($u['id_doc_url'] ?? null) : null,
-        'license_document_url' => ($isSelf || $adminView) ? ($u['licence_doc_url'] ?? null) : null,
-        'wallet_balance' => (float) $u['wallet_balance'],
+        'license_number' => $isPrivate ? ($u['licence_number'] ?? null) : null,
+        'id_document_url' => $isPrivate ? ($u['id_doc_url'] ?? null) : null,
+        'license_document_url' => $isPrivate ? ($u['licence_doc_url'] ?? null) : null,
+        'wallet_balance' => $isPrivate ? (float) $u['wallet_balance'] : 0.0,
         'created_at' => $u['created_at'],
     ];
+}
+
+/** The owner's own view of their account (wallet, gender, documents). */
+function private_user(array $u): array
+{
+    return public_user($u, $u);
 }

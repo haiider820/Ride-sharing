@@ -13,6 +13,7 @@ $nav = [
     'fares' => 'Fare rules',
     'payments' => 'Payments',
     'withdrawals' => 'Withdrawals',
+    'security' => 'Security',
 ];
 
 // Grouped navigation: the sidebar reads as sections instead of one long list.
@@ -21,6 +22,7 @@ $navGroups = [
     'People' => ['users', 'drivers'],
     'Operations' => ['rides', 'reports', 'sos'],
     'Money' => ['payments', 'withdrawals', 'fares'],
+    'Account' => ['security'],
 ];
 
 // Small stroke icons for the sidebar (inline SVG, no icon font or network).
@@ -37,6 +39,7 @@ $icons = [
     'sos' => '<path d="M12 3 22 20H2z"/><path d="M12 9v5"/><circle cx="12" cy="17" r=".6"/>',
     'fares' => '<path d="M3 12V4h8l9 9-7 7z"/><circle cx="8" cy="8" r="1.4"/>',
     'payments' => '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18"/>',
+    'security' => '<path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/><path d="M9.5 12l2 2 3.5-4"/>',
     'withdrawals' => '<rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/>'
         . '<path d="M6 9v6M18 9v6"/>',
 ];

@@ -3,6 +3,11 @@
  * Upload an image (avatar or driver document). Multipart form data:
  *   file=<image>, kind=avatar|driver_id|driver_licence
  * The bytes are stored in MySQL and served by photos/get.php.
+ *
+ * Abuse bounds (upload is a cold path, so one aggregate count is fine):
+ * 20 uploads/hour/user, at most 50 stored files and 64 MB per user,
+ * 5 MB per image. Without these, one account could bloat the database
+ * with unlimited 5 MB rows.
  */
 declare(strict_types=1);
 
@@ -15,6 +20,7 @@ $kind = (string) ($_POST['kind'] ?? 'avatar');
 if (!in_array($kind, ['avatar', 'driver_id', 'driver_licence'], true)) {
     json_error('validation', 'Invalid upload kind.', 422);
 }
+rate_limit('photo_upload:' . $user['id'], 20, 3600);
 $file = $_FILES['file'] ?? null;
 if (!is_array($file) || ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
     json_error('validation', 'Choose an image to upload.', 422);
@@ -30,6 +36,19 @@ if (!in_array($mime, $allowed, true)) {
 $data = file_get_contents($file['tmp_name']);
 if ($data === false || getimagesizefromstring($data) === false) {
     json_error('validation', 'That file is not a valid image.', 422);
+}
+$usage = fetch_one(
+    'SELECT COUNT(*) AS files, COALESCE(SUM(size_bytes), 0) AS bytes
+     FROM files WHERE owner_id = ?',
+    [(int) $user['id']]
+);
+if ((int) $usage['files'] >= 50
+    || (int) $usage['bytes'] + strlen($data) > 64 * 1024 * 1024) {
+    json_error(
+        'validation',
+        'Upload limit reached for this account. Contact support.',
+        422
+    );
 }
 
 $stmt = db()->prepare(

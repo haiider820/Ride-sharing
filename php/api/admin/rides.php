@@ -7,6 +7,7 @@
 declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/lib/bootstrap.php';
+require_once dirname(__DIR__, 2) . '/admin/includes/audit.php';
 
 $admin = require_admin();
 
@@ -38,6 +39,7 @@ if (in_array($ride['status'], ['completed', 'cancelled', 'expired'], true)) {
     json_error('closed', 'This ride is already over - it cannot be cancelled again.', 400);
 }
 q("UPDATE ride_statuses SET status = 'cancelled' WHERE id = ?", [$id]);
+admin_audit('ride.cancel', 'ride', $id, null, (int) $admin['id']);
 q('DELETE FROM ride_locations WHERE ride_status_id = ?', [$id]);
 q('DELETE FROM ride_location_points WHERE ride_status_id = ?', [$id]);
 json_success(['message' => 'Ride cancelled.']);

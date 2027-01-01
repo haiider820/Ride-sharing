@@ -12,6 +12,19 @@ define('DB_HOST', '127.0.0.1');
 define('DB_NAME', 'co_ride');
 define('DB_USER', 'co_ride');
 define('DB_PASS', 'change-me');
+// define('DB_PORT', 3306); // only if MySQL is not on the default port
+
+// --- Jobs cron ------------------------------------------------------------
+// Secret for HTTP-triggered php/api/jobs/expire.php (header X-Jobs-Secret).
+// CLI runs need no secret. Long random string: openssl rand -hex 32
+define('JOBS_SECRET', 'change-me-to-a-long-random-secret');
+
+// --- Mail (password reset / email verification / SOS contacts) -----------
+// Leave MAIL_FROM empty to disable outgoing mail (endpoints still work,
+// tokens are created but nothing is sent).
+define('MAIL_FROM', '');
+define('MAIL_FROM_NAME', 'Safar');
+define('APP_BASE_URL', 'https://example.com'); // reset/verify link base
 
 // --- Sessions ------------------------------------------------------------
 // Long random string: openssl rand -hex 32

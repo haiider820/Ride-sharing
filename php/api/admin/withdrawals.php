@@ -4,13 +4,19 @@
  *   GET  ?status=pending|approved|rejected|all   list requests
  *   POST {id, action: approve|reject, note?}     decide one
  *
- * Approving is the only place a withdrawal leaves the wallet: the balance
- * is locked, checked and debited, and the negative ledger row is written in
- * the same transaction.
+ * Requests filed after the money-ledger migration already hold their
+ * amount in users.wallet_held (moved out of the spendable balance at
+ * request time): approve pays that held money out, reject releases it
+ * back to the balance. Legacy requests (hold_applied = 0, filed before
+ * holds existed) keep the old behaviour: approve debits wallet_balance
+ * under lock, reject moves nothing. Every decision writes a ledger row;
+ * approval also keeps the negative payments row the app history shows.
  */
 declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/lib/bootstrap.php';
+require_once dirname(__DIR__) . '/lib/ledger.php';
+require_once dirname(__DIR__, 2) . '/admin/includes/audit.php';
 
 $admin = require_admin();
 
@@ -57,23 +63,56 @@ try {
         db()->rollBack();
         json_error('already_decided', 'This request has already been decided.', 409);
     }
+    $ownerId = (int) $request['user_id'];
+    $amount = round((float) $request['amount'], 2);
+    $held = (int) ($request['hold_applied'] ?? 0) === 1;
+    $me = fetch_one(
+        'SELECT wallet_balance, wallet_held FROM users WHERE id = ? FOR UPDATE',
+        [$ownerId]
+    );
+    $balance = (float) $me['wallet_balance'];
+
     if ($action === 'approve') {
-        $me = fetch_one(
-            'SELECT wallet_balance FROM users WHERE id = ? FOR UPDATE',
-            [(int) $request['user_id']]
-        );
-        $amount = (float) $request['amount'];
-        if ((float) $me['wallet_balance'] < $amount) {
-            db()->rollBack();
-            json_error('validation', 'The user no longer has enough wallet balance.', 400);
+        if ($held) {
+            // The money already left the spendable balance at request
+            // time; paying out only drains the hold.
+            $pay = q(
+                'UPDATE users SET wallet_held = wallet_held - ?
+                 WHERE id = ? AND wallet_held >= ?',
+                [$amount, $ownerId, $amount]
+            );
+            if ($pay->rowCount() !== 1) {
+                db()->rollBack();
+                json_error(
+                    'validation',
+                    'Held funds for this request are missing. Check the ledger before paying.',
+                    409
+                );
+            }
+            ledger_record(
+                db(), $ownerId, 'withdrawal_payout', 0,
+                rupees_to_paisa($balance), 'withdrawal', $id, (int) $admin['id']
+            );
+        } else {
+            $pay = q(
+                'UPDATE users SET wallet_balance = wallet_balance - ?
+                 WHERE id = ? AND wallet_balance >= ?',
+                [$amount, $ownerId, $amount]
+            );
+            if ($pay->rowCount() !== 1) {
+                db()->rollBack();
+                json_error('validation', 'The user no longer has enough wallet balance.', 400);
+            }
+            ledger_record(
+                db(), $ownerId, 'withdrawal_payout',
+                -rupees_to_paisa($amount),
+                rupees_to_paisa($balance - $amount),
+                'withdrawal', $id, (int) $admin['id']
+            );
         }
-        q(
-            'UPDATE users SET wallet_balance = wallet_balance - ? WHERE id = ?',
-            [$amount, (int) $request['user_id']]
-        );
         insert_row('payments', [
             'ride_status_id' => null,
-            'payer_id' => (int) $request['user_id'],
+            'payer_id' => $ownerId,
             'payee_id' => null,
             'amount' => -$amount,
             'commission' => 0,
@@ -81,7 +120,31 @@ try {
             'status' => 'paid',
             'reference' => 'WDR-' . strtoupper(bin2hex(random_bytes(4))),
         ]);
+    } elseif ($held) {
+        // Reject: release the hold back to the spendable balance.
+        $release = q(
+            'UPDATE users
+             SET wallet_held = wallet_held - ?,
+                 wallet_balance = wallet_balance + ?
+             WHERE id = ? AND wallet_held >= ?',
+            [$amount, $amount, $ownerId, $amount]
+        );
+        if ($release->rowCount() !== 1) {
+            db()->rollBack();
+            json_error(
+                'validation',
+                'Held funds for this request are missing. Check the ledger before rejecting.',
+                409
+            );
+        }
+        ledger_record(
+            db(), $ownerId, 'withdrawal_release',
+            rupees_to_paisa($amount),
+            rupees_to_paisa($balance + $amount),
+            'withdrawal', $id, (int) $admin['id']
+        );
     }
+    // Legacy reject: nothing was held, nothing moves.
     q(
         "UPDATE withdrawal_requests
          SET status = ?, note = ?, admin_id = ?, decided_at = NOW()
@@ -98,4 +161,5 @@ try {
 
 $request = fetch_one('SELECT * FROM withdrawal_requests WHERE id = ?', [$id]);
 $owner = fetch_one('SELECT name, email FROM users WHERE id = ?', [(int) $request['user_id']]);
+admin_audit('withdrawals.' . $action, 'withdrawal', $id, null, (int) $admin['id']);
 json_success(withdrawal_out($request, $owner));

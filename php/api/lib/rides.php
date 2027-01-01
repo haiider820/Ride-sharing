@@ -19,6 +19,50 @@ function effective_status(array $s): string
     return $status;
 }
 
+/**
+ * Columns public_user() reads. List endpoints JOIN users and alias these
+ * with a pu_ prefix, so a whole page serialises from ONE query instead of
+ * one poster/requester/driver query per row (the old feed N+1).
+ */
+const PUBLIC_USER_COLUMNS = [
+    'id', 'name', 'photo_url', 'email', 'city', 'bio', 'gender',
+    'is_verified', 'rating_sum', 'rating_count', 'trip_count', 'role',
+    'is_suspended', 'is_driver_verified', 'driver_status', 'late_cancels',
+    'vehicle_type', 'vehicle_model', 'licence_number', 'id_doc_url',
+    'licence_doc_url', 'wallet_balance', 'created_at',
+];
+
+/** SELECT fragment: "<alias>.id AS pu_id, <alias>.name AS pu_name, ...". */
+function joined_user_select(string $alias): string
+{
+    return implode(', ', array_map(
+        fn (string $c): string => "$alias.$c AS pu_$c",
+        PUBLIC_USER_COLUMNS
+    ));
+}
+
+/** The pu_-prefixed user columns of a joined row as a user array, or null. */
+function joined_user(array $row): ?array
+{
+    if (!isset($row['pu_id'])) {
+        return null;
+    }
+    $user = [];
+    foreach (PUBLIC_USER_COLUMNS as $c) {
+        $user[$c] = $row['pu_' . $c] ?? null;
+    }
+    return $user;
+}
+
+/** Attach an already-loaded user row as pu_ columns (saves a re-fetch). */
+function with_joined_user(array $row, array $user): array
+{
+    foreach (PUBLIC_USER_COLUMNS as $c) {
+        $row['pu_' . $c] = $user[$c] ?? null;
+    }
+    return $row;
+}
+
 function ride_status_out(array $s, ?array $poster, ?array $viewer = null): array
 {
     $tags = ($s['tags'] ?? '') !== '' ? explode(',', (string) $s['tags']) : [];
@@ -89,7 +133,13 @@ function ride_request_out(
         'dropoff_contact' => $r['dropoff_contact'],
         'offer_fare' => ($r['offer_fare'] ?? null) !== null ? (float) $r['offer_fare'] : null,
         'seats' => (int) ($r['seats'] ?? 1),
-        'status' => $r['status'],
+        // A pending request past its timer reads as expired even before
+        // the expiry job sweeps it, so read paths need no expiry UPDATE.
+        'status' => $r['status'] === 'pending'
+            && isset($r['expires_at'])
+            && strtotime((string) $r['expires_at']) <= time()
+            ? 'expired'
+            : $r['status'],
         'expires_at' => $r['expires_at'],
         'cancel_reason' => $r['cancel_reason'],
         'created_at' => $r['created_at'],
@@ -104,6 +154,54 @@ function request_payload(array $r, ?array $viewer = null): array
     $requester = fetch_one('SELECT * FROM users WHERE id = ?', [(int) $r['requester_id']]);
     $ride = fetch_one('SELECT * FROM ride_statuses WHERE id = ?', [(int) $r['ride_status_id']]);
     return ride_request_out($r, $requester, $ride, $viewer);
+}
+
+/**
+ * Batch version of request_payload() for list endpoints: all requesters
+ * and rides for the page load in two IN (...) queries, however many rows
+ * the page has. Payload is identical to mapping request_payload().
+ *
+ * @param array<int,array> $rows
+ * @return array<int,array>
+ */
+function request_payloads(array $rows, ?array $viewer = null): array
+{
+    if ($rows === []) {
+        return [];
+    }
+    $userIds = array_values(array_unique(array_map(
+        fn (array $r): int => (int) $r['requester_id'],
+        $rows
+    )));
+    $rideIds = array_values(array_unique(array_map(
+        fn (array $r): int => (int) $r['ride_status_id'],
+        $rows
+    )));
+    $users = [];
+    foreach (fetch_all(
+        'SELECT * FROM users WHERE id IN ('
+        . implode(',', array_fill(0, count($userIds), '?')) . ')',
+        $userIds
+    ) as $u) {
+        $users[(int) $u['id']] = $u;
+    }
+    $rides = [];
+    foreach (fetch_all(
+        'SELECT * FROM ride_statuses WHERE id IN ('
+        . implode(',', array_fill(0, count($rideIds), '?')) . ')',
+        $rideIds
+    ) as $s) {
+        $rides[(int) $s['id']] = $s;
+    }
+    return array_map(
+        fn (array $r): array => ride_request_out(
+            $r,
+            $users[(int) $r['requester_id']] ?? null,
+            $rides[(int) $r['ride_status_id']] ?? null,
+            $viewer
+        ),
+        $rows
+    );
 }
 
 /** Chat JSON: the app needs the ride it belongs to and both participants. */

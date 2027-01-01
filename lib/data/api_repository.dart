@@ -92,7 +92,21 @@ class ApiAuthRepository implements AuthRepository {
   }
 
   @override
-  Future<void> signOut() async => session.clear();
+  Future<void> signOut() async {
+    // Revoke the refresh token server-side so the session actually ends;
+    // best-effort with a short cap so sign-out never hangs offline.
+    try {
+      final refreshToken = await session.readRefreshToken();
+      if (refreshToken != null) {
+        await client
+            .post('/auth/logout.php', body: {'refresh_token': refreshToken})
+            .timeout(const Duration(seconds: 3));
+      }
+    } catch (_) {
+      // Local sign-out proceeds regardless.
+    }
+    await session.clear();
+  }
 
   @override
   Future<AppUser> updateProfile(AppUser user) async {
@@ -367,6 +381,14 @@ class ApiChatRepository implements ChatRepository {
 
   final ApiClient client;
 
+  /// Messages already seen per chat, for incremental `after_id` fetches.
+  /// Polls used to re-download every chat's full history each tick; now
+  /// only messages newer than the last seen id cross the wire. Merging
+  /// dedupes by id, so this stays correct even against a server that
+  /// ignores `after_id` and returns the full list. Demo mode uses its
+  /// own repository and is untouched.
+  final Map<String, List<ChatMessage>> _messageCache = {};
+
   @override
   Future<ChatThread?> threadForRide(String rideStatusId, String userId) async {
     final threads = await threadsForUser(userId);
@@ -398,10 +420,30 @@ class ApiChatRepository implements ChatRepository {
   }
 
   Future<List<ChatMessage>> _messages(String chatId) async {
-    final data = await client.get('/chats/messages.php?chat_id=$chatId') as List;
-    return data
+    final cached = _messageCache[chatId] ?? const <ChatMessage>[];
+    final lastId = cached.isEmpty ? null : int.tryParse(cached.last.id);
+    final path = lastId == null
+        ? '/chats/messages.php?chat_id=$chatId'
+        : '/chats/messages.php?chat_id=$chatId&after_id=$lastId';
+    final data = await client.get(path) as List;
+    final fetched = data
         .map((e) => messageFromJson(e as Map<String, dynamic>))
         .toList();
+    if (cached.isEmpty) {
+      _messageCache[chatId] = fetched;
+      return fetched;
+    }
+    final known = cached.map((m) => m.id).toSet();
+    final merged = [
+      ...cached,
+      ...fetched.where((m) => !known.contains(m.id)),
+    ]..sort((a, b) =>
+        (int.tryParse(a.id) ?? 0).compareTo(int.tryParse(b.id) ?? 0));
+    // Bound memory on very long chats; the cursor (last id) is kept.
+    final trimmed =
+        merged.length > 500 ? merged.sublist(merged.length - 500) : merged;
+    _messageCache[chatId] = trimmed;
+    return trimmed;
   }
 
   @override

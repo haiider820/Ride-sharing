@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/includes/auth.php';
 require_once __DIR__ . '/includes/csrf.php';
+require_once __DIR__ . '/includes/audit.php';
 
 $admin = require_admin_session();
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
@@ -28,10 +29,16 @@ if ($id === (int) $admin['id'] && in_array($action, ['suspend', 'role'], true)) 
 switch ($action) {
     case 'suspend':
         update_row('users', $id, ['is_suspended' => (int) $user['is_suspended'] ? 0 : 1]);
+        admin_audit(
+            (int) $user['is_suspended'] ? 'user.unsuspend' : 'user.suspend',
+            'user', $id, (string) $user['email']
+        );
         header('Location: users.php?msg=suspend');
         break;
     case 'role':
         update_row('users', $id, ['role' => $user['role'] === 'admin' ? 'user' : 'admin']);
+        admin_audit('user.role', 'user', $id,
+            $user['email'] . ' -> ' . ($user['role'] === 'admin' ? 'user' : 'admin'));
         header('Location: users.php?msg=role');
         break;
     case 'wallet':
@@ -39,6 +46,8 @@ switch ($action) {
         update_row('users', $id, [
             'wallet_balance' => max(0.0, round((float) $user['wallet_balance'] + $delta, 2)),
         ]);
+        admin_audit('user.wallet_delta', 'user', $id,
+            $user['email'] . ' delta ' . $delta);
         header('Location: users.php?msg=wallet');
         break;
     default:

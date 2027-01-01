@@ -8,7 +8,7 @@ require_method('GET');
 
 $user = require_auth();
 $rows = fetch_all(
-    'SELECT id, name, phone, relation, created_at
+    'SELECT *
      FROM emergency_contacts WHERE user_id = ? ORDER BY created_at ASC',
     [(int) $user['id']]
 );
@@ -17,5 +17,6 @@ json_success(array_map(static fn (array $r): array => [
     'name' => $r['name'],
     'phone' => $r['phone'],
     'relation' => $r['relation'],
+    'email' => $r['email'] ?? null,
     'created_at' => $r['created_at'],
 ], $rows));

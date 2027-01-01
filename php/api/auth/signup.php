@@ -2,7 +2,7 @@
 /** Create an account and sign in. */
 declare(strict_types=1);
 
-require_once dirname(__DIR__) . '/lib/bootstrap.php';
+require_once __DIR__ . '/token_lib.php';
 
 require_method('POST');
 rate_limit('signup:' . ($_SERVER['REMOTE_ADDR'] ?? 'cli'), 10, 3600);
@@ -39,5 +39,15 @@ $id = insert_row('users', [
     'gender' => $gender !== '' ? $gender : null,
 ]);
 $user = fetch_one('SELECT * FROM users WHERE id = ?', [$id]);
+
+// Best-effort email verification: mint + mail a 7-day token. Login is
+// NOT gated on it, and a missing migration or unconfigured mailer must
+// never break signup.
+try {
+    $verifyToken = auth_token_issue((int) $user['id'], 'email_verify', 7 * 86400);
+    send_verification_email($user, $verifyToken);
+} catch (Throwable $e) {
+    error_log('signup verification email skipped: ' . $e->getMessage());
+}
 
 json_success(issue_tokens($user), 201);

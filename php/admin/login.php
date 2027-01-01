@@ -4,6 +4,61 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/includes/auth.php';
 require_once __DIR__ . '/includes/csrf.php';
+require_once __DIR__ . '/includes/totp.php';
+require_once __DIR__ . '/includes/audit.php';
+
+/**
+ * Server-side login throttle in the rate_limits table (session-based
+ * throttling resets with a fresh cookie, so it throttled nobody).
+ * Two keys: per IP+email (5 failures / 15 min) and per IP alone
+ * (20 / 15 min, blunts credential stuffing across accounts).
+ */
+function admin_login_blocked(string $ip, string $email): bool
+{
+    foreach ([['admin_login:' . $ip . ':' . hash('sha256', $email), 5],
+              ['admin_login_ip:' . $ip, 20]] as [$key, $max]) {
+        $row = fetch_one(
+            'SELECT counter, window_start FROM rate_limits WHERE limit_key = ?',
+            [mb_substr($key, 0, 120)]
+        );
+        if ($row !== null
+            && strtotime((string) $row['window_start']) + 900 > time()
+            && (int) $row['counter'] >= $max) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function admin_login_record_failure(string $ip, string $email): void
+{
+    foreach (['admin_login:' . $ip . ':' . hash('sha256', $email),
+              'admin_login_ip:' . $ip] as $key) {
+        $key = mb_substr($key, 0, 120);
+        $row = fetch_one(
+            'SELECT window_start FROM rate_limits WHERE limit_key = ?',
+            [$key]
+        );
+        if ($row === null || strtotime((string) $row['window_start']) + 900 <= time()) {
+            q(
+                'INSERT INTO rate_limits (limit_key, counter, window_start)
+                 VALUES (?, 1, NOW())
+                 ON DUPLICATE KEY UPDATE counter = 1, window_start = NOW()',
+                [$key]
+            );
+        } else {
+            q('UPDATE rate_limits SET counter = counter + 1 WHERE limit_key = ?', [$key]);
+        }
+    }
+}
+
+function admin_login_clear_failures(string $ip, string $email): void
+{
+    q(
+        'DELETE FROM rate_limits WHERE limit_key = ?',
+        [mb_substr('admin_login:' . $ip . ':' . hash('sha256', $email), 0, 120)]
+    );
+}
 
 if (admin_user() !== null) {
     header('Location: index.php');
@@ -13,33 +68,48 @@ if (admin_user() !== null) {
 $error = '';
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrf_check();
-    // Simple session-based throttle: 5 failures, then a 5 minute pause.
-    $blockedUntil = (int) ($_SESSION['login_blocked_until'] ?? 0);
-    if ($blockedUntil > time()) {
+    $email = strtolower(trim((string) ($_POST['email'] ?? '')));
+    $password = (string) ($_POST['password'] ?? '');
+    $ip = (string) ($_SERVER['REMOTE_ADDR'] ?? 'cli');
+    if (admin_login_blocked($ip, $email)) {
         $error = 'Too many attempts. Try again in a few minutes.';
+        admin_audit('admin.login_blocked', 'user', null, $email);
     } else {
-        $email = strtolower(trim((string) ($_POST['email'] ?? '')));
-        $password = (string) ($_POST['password'] ?? '');
         $user = fetch_one(
             "SELECT * FROM users WHERE email = ? AND role = 'admin'",
             [$email]
         );
-        if ($user !== null
+        $passwordOk = $user !== null
             && !(int) $user['is_suspended']
-            && password_verify($password, (string) $user['password_hash'])) {
+            && password_verify($password, (string) $user['password_hash']);
+        // TOTP second factor, only for admins who enrolled (columns
+        // arrive with migrate_auth_sos_admin.sql; absent = not enrolled,
+        // so nobody is locked out before the migration runs).
+        $totpRequired = $passwordOk
+            && !empty($user['admin_totp_enabled'])
+            && !empty($user['admin_totp_secret']);
+        $totpOk = !$totpRequired
+            || totp_verify((string) $user['admin_totp_secret'], (string) ($_POST['totp'] ?? ''));
+        if ($passwordOk && $totpOk) {
             session_regenerate_id(true);
             $_SESSION['admin_id'] = (int) $user['id'];
-            unset($_SESSION['login_attempts'], $_SESSION['login_blocked_until']);
+            admin_login_clear_failures($ip, $email);
+            admin_audit('admin.login', 'user', $user['id'], $email, (int) $user['id']);
             header('Location: index.php');
             exit;
         }
-        $_SESSION['login_attempts'] = (int) ($_SESSION['login_attempts'] ?? 0) + 1;
-        if ($_SESSION['login_attempts'] >= 5) {
-            $_SESSION['login_blocked_until'] = time() + 300;
-            $_SESSION['login_attempts'] = 0;
-        }
+        admin_login_record_failure($ip, $email);
+        admin_audit(
+            'admin.login_failed',
+            'user',
+            $user['id'] ?? null,
+            $email . ($passwordOk ? ' (bad/missing TOTP code)' : ''),
+            isset($user['id']) ? (int) $user['id'] : null
+        );
         usleep(300000);
-        $error = 'Incorrect email or password.';
+        $error = $passwordOk
+            ? 'Enter the 6-digit code from your authenticator app.'
+            : 'Incorrect email or password.';
     }
 }
 ?><!doctype html>
@@ -119,6 +189,9 @@ body { margin:0; font-family:system-ui,-apple-system,'Segoe UI',Roboto,Arial,san
              autocomplete="current-password" required>
       <button type="button" class="eye" id="eye" aria-label="Show password">Show</button>
     </div>
+    <label for="totp">Authenticator code <span style="font-weight:400">(only if 2FA is enabled)</span></label>
+    <input id="totp" type="text" name="totp" placeholder="123456" inputmode="numeric"
+           autocomplete="one-time-code" maxlength="6">
     <button type="submit">Sign in</button>
     <div class="foot">Authorised staff only · actions are logged</div>
   </form>
